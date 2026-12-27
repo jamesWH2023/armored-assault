@@ -5,8 +5,11 @@
  * - Hold-to-fire button, Sniper toggle, Auto-Lock toggle, AP/HE ammo, Repair kit
  */
 export class InputController {
-  constructor(callbacks) {
+  constructor(callbacks, options = {}) {
     this.cb = callbacks;
+    this.isDesktop = Boolean(options.isDesktop);
+    this.canvas = document.getElementById('game-canvas');
+    this.pointerLocked = false;
 
     this.throttle = 0; // -1..1
     this.steer = 0;    // -1..1 (positive = turn right)
@@ -35,6 +38,9 @@ export class InputController {
 
     this._bindTouchAndPointer();
     this._bindKeyboard();
+    if (this.isDesktop) {
+      this._bindDesktopMouse();
+    }
   }
 
   _bindTouchAndPointer() {
@@ -200,6 +206,61 @@ export class InputController {
       this.keys.delete(e.code);
       if (e.code === 'Space') this.firing = false;
     });
+  }
+
+  _bindDesktopMouse() {
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.canvas;
+      this.cb.onPointerLockChange?.(this.pointerLocked);
+    });
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (!this.cb.isPlaying?.()) return;
+      this.cb.onFirstGesture?.();
+      if (!this.pointerLocked && e.button === 0) {
+        try {
+          this.canvas.requestPointerLock?.();
+        } catch {
+          // Ignore if browser blocks pointer lock
+        }
+      }
+      if (e.button === 0) {
+        this.firing = true;
+        this.cb.onFirePressed?.();
+      } else if (e.button === 2) {
+        this.cb.onToggleSniper?.();
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.firing = false;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.cb.isPlaying?.()) return;
+      if (this.pointerLocked) {
+        this.aimDeltaX += e.movementX * 0.65;
+        this.aimDeltaY += e.movementY * 0.65;
+      }
+    });
+
+    window.addEventListener('wheel', (e) => {
+      if (!this.cb.isPlaying?.()) return;
+      if (e.deltaY < -10) this.cb.onSetSniper?.(true);
+      else if (e.deltaY > 10) this.cb.onSetSniper?.(false);
+    }, { passive: true });
+  }
+
+  releasePointerLock() {
+    if (document.pointerLockElement) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   getDriveInput() {

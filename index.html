@@ -142,7 +142,7 @@
           </div>
         </div>
 
-        <!-- Right Touch Combat Controls -->
+        <!-- Right Touch Combat Controls (mobile) -->
         <div class="combat-controls">
           <div class="combat-sub-btns">
             <button class="tac-btn" id="btn-lock" type="button">
@@ -162,7 +162,27 @@
             <span class="fire-label" id="fire-label">开火</span>
           </button>
         </div>
+
+        <!-- Right PC Keybind Telemetry (Windows desktop mode) -->
+        <div class="pc-controls-card" id="pc-controls-card">
+          <div class="pc-reload-row">
+            <span class="pc-reload-label">主炮装填</span>
+            <span class="pc-reload-val" id="pc-reload-val">就绪</span>
+          </div>
+          <div class="pc-reload-track"><div class="pc-reload-fill" id="pc-reload-fill"></div></div>
+          <div class="pc-keys-grid">
+            <span><kbd>WASD</kbd> 驾驶转向</span>
+            <span><kbd>左键</kbd> 开火射击</span>
+            <span><kbd>右键</kbd> 4× 光学开镜</span>
+            <span><kbd>F</kbd> 自动锁定敌军</span>
+            <span><kbd>1/2</kbd> AP/HE 弹种</span>
+            <span><kbd>R</kbd> 应急抢修</span>
+          </div>
+        </div>
       </div>
+
+      <!-- PC Pointer-Lock Aim Prompt -->
+      <div id="pc-lock-hint" class="hidden">点击画面锁定鼠标瞄准 · Esc 暂停</div>
 
       <!-- Right-side Aim Touch Surface (behind buttons, above canvas) -->
       <div id="aim-zone"></div>

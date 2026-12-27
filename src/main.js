@@ -19,6 +19,13 @@ const wrapAngle = (a) => {
 class ArmoredTankGame {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
+    const urlParams = new URLSearchParams(window.location.search);
+    const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.isDesktop = urlParams.get('platform') === 'win' || (!hasTouch && window.innerWidth >= 900);
+    if (this.isDesktop) {
+      document.body.classList.add('platform-win');
+    }
+
     this.state = 'loading'; // loading | garage | playing | paused | gameover
     this.mode = 'wave';     // wave | free
     this.selectedVehicleId = 'mbt';
@@ -57,17 +64,24 @@ class ArmoredTankGame {
     this._initRendererAndScene();
     this._initUI();
     this.input = new InputController({
+      isPlaying: () => this.state === 'playing',
       onFirstGesture: () => this.sound.unlock(),
       onFirePressed: () => this._tryPlayerFire(),
       onToggleSniper: () => this._toggleSniper(),
+      onSetSniper: (flag) => this._setSniper(flag),
       onToggleLock: () => this._toggleTargetLock(),
       onSelectAmmo: (t) => this._setAmmoType(t),
       onRepair: () => this._useRepairKit(),
+      onPointerLockChange: (locked) => {
+        if (this.el.pcLockHint) {
+          this.el.pcLockHint.classList.toggle('hidden', locked || this.state !== 'playing');
+        }
+      },
       onTogglePause: () => {
         if (this.state === 'playing') this._openModal('paused');
         else if (this.state === 'paused') this._resumeGame();
       },
-    });
+    }, { isDesktop: this.isDesktop });
 
     this._loadAllAssets();
     this._lastTime = performance.now();
@@ -102,10 +116,11 @@ class ArmoredTankGame {
     this.sun = new THREE.DirectionalLight(0xfff4dc, 1.95);
     this.sun.position.set(140, 210, 120);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    const shadowRes = this.isDesktop ? 2048 : 1024;
+    this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.camera.near = 20;
     this.sun.shadow.camera.far = 420;
-    const sc = 95;
+    const sc = this.isDesktop ? 130 : 95;
     this.sun.shadow.camera.left = -sc;
     this.sun.shadow.camera.right = sc;
     this.sun.shadow.camera.top = sc;
@@ -213,7 +228,19 @@ class ArmoredTankGame {
       modalPrimary: document.getElementById('btn-modal-primary'),
       modalRestart: document.getElementById('btn-modal-restart'),
       modalGarage: document.getElementById('btn-modal-garage'),
+      pcReloadVal: document.getElementById('pc-reload-val'),
+      pcReloadFill: document.getElementById('pc-reload-fill'),
+      pcLockHint: document.getElementById('pc-lock-hint'),
     };
+
+    if (this.isDesktop) {
+      const kicker = document.querySelector('.garage-kicker');
+      const hint = document.querySelector('.garage-hint');
+      const mini = document.querySelector('.controls-mini');
+      if (kicker) kicker.textContent = "WUHAN · TONG'AN JIAYUAN · WINDOWS PC 3D";
+      if (hint) hint.textContent = 'Windows 键鼠操控 · 2K 高清阴影与物理破拆';
+      if (mini) mini.textContent = 'WASD 驾驶 · 鼠标锁定瞄准 · 左键/空格开火 · 右键/Shift/滚轮 开镜 · F 锁定 · 1/2 弹种';
+    }
 
     // Build 4 vehicle selector cards
     VEHICLES.forEach((v) => {
@@ -545,6 +572,9 @@ class ArmoredTankGame {
     this.el.lockBtn.classList.remove('active');
     this.el.hudVehName.textContent = cfg.name;
     this.el.hudModeLabel.textContent = this.mode === 'wave' ? '波次' : '模式';
+    if (this.el.pcLockHint) {
+      this.el.pcLockHint.classList.toggle('hidden', !this.isDesktop || this.input.pointerLocked);
+    }
     this._checkOrientationTip();
 
     this.sound.startAmbience();
@@ -642,8 +672,12 @@ class ArmoredTankGame {
   }
 
   _toggleSniper() {
+    this._setSniper(!this.sniperMode);
+  }
+
+  _setSniper(flag) {
     if (this.state !== 'playing') return;
-    this.sniperMode = !this.sniperMode;
+    this.sniperMode = Boolean(flag);
     this.el.sniperOverlay.classList.toggle('hidden', !this.sniperMode);
     this.el.sniperBtn.classList.toggle('active', this.sniperMode);
   }
@@ -918,6 +952,8 @@ class ArmoredTankGame {
   _openModal(type) {
     this.state = type;
     this.input.reset();
+    this.input.releasePointerLock();
+    if (this.el.pcLockHint) this.el.pcLockHint.classList.add('hidden');
     this.el.modal.classList.remove('hidden');
     if (type === 'paused') {
       this.el.modalKicker.textContent = 'TACTICAL PAUSE';
@@ -938,10 +974,15 @@ class ArmoredTankGame {
   _resumeGame() {
     this.state = 'playing';
     this.el.modal.classList.add('hidden');
+    if (this.el.pcLockHint) {
+      this.el.pcLockHint.classList.toggle('hidden', !this.isDesktop || this.input.pointerLocked);
+    }
   }
 
   _returnToGarage() {
     this._clearEntities();
+    this.input.releasePointerLock();
+    if (this.el.pcLockHint) this.el.pcLockHint.classList.add('hidden');
     this.sound.stopAmbience();
     this.state = 'garage';
     this.el.modal.classList.add('hidden');
@@ -1461,7 +1502,7 @@ class ArmoredTankGame {
     this.el.hudHpFill.className = `hp-bar-fill${hpPct <= 28 ? ' danger' : hpPct <= 55 ? ' warn' : ''}`;
     this.el.hudHpText.textContent = `${p.hp} / ${p.maxHp}`;
 
-    // Reload rings (both center reticle and right-thumb FIRE button!)
+    // Reload rings (mobile + center reticle + Windows PC reload bar)
     const reloadFrac = 1 - p.reloadTimer / p.cfg.reloadTime;
     const ready = p.reloadTimer <= 0.02;
     this.el.fireBtn.classList.toggle('reloading', !ready);
@@ -1469,6 +1510,12 @@ class ArmoredTankGame {
     this.el.fireRingFg.style.strokeDashoffset = String((1 - reloadFrac) * 276.46);
     this.el.reticleReloadArc.style.strokeDashoffset = String((1 - reloadFrac) * 226.2);
     this.el.reticleReloadArc.style.stroke = ready ? '#22c55e' : '#f59e0b';
+    if (this.el.pcReloadVal && this.el.pcReloadFill) {
+      this.el.pcReloadVal.textContent = ready ? '装填就绪' : `${p.reloadTimer.toFixed(1)}s`;
+      this.el.pcReloadVal.classList.toggle('reloading', !ready);
+      this.el.pcReloadFill.style.width = `${Math.round(reloadFrac * 100)}%`;
+      this.el.pcReloadFill.classList.toggle('reloading', !ready);
+    }
 
     // Repair kit cooldown
     if (this.repairCooldown > 0) {
