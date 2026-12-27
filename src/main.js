@@ -27,6 +27,7 @@ class DefiladeArmorGame {
 
     this.state = 'loading'; // loading | garage | playing | modal
     this.mode = 'wave';     // wave | free
+    this.selectedMapId = 'tongan'; // tongan | kyiv
     this.previewVehicleId = 'mbt';
     this.highQuality = true;
     this.tacticalPaused = false;
@@ -36,11 +37,14 @@ class DefiladeArmorGame {
     this.sound = new SoundManager();
     this.minimap = new Minimap(document.getElementById('minimap-canvas'), (wx, wz) => {
       if (this.state !== 'playing' || this.directUnit) return;
-      this.camTargetX = clamp(wx, -230, 370);
-      this.camTargetZ = clamp(wz, -260, 320);
+      const b = this.world?.bounds || { minX: -230, maxX: 370, minZ: -260, maxZ: 320 };
+      this.camTargetX = clamp(wx, b.minX + 10, b.maxX - 10);
+      this.camTargetZ = clamp(wz, b.minZ + 10, b.maxZ - 10);
     });
 
     this.vehicleTemplates = new Map();
+    this.mapCache = new Map(); // id -> { glbScene, worldData }
+    this.activeMapScene = null;
     this.world = null;
     this.garageShowcase = [];
     this.allies = [];
@@ -104,8 +108,8 @@ class DefiladeArmorGame {
 
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 1100);
 
-    const hemi = new THREE.HemisphereLight(0xdbeeff, 0x6b675c, 0.94);
-    this.scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(0xdbeeff, 0x6b675c, 0.94);
+    this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight(0xfff4dc, 1.95);
     this.sun.position.set(140, 220, 120);
@@ -124,7 +128,7 @@ class DefiladeArmorGame {
     this.scene.add(this.sun.target);
 
     const skyGeo = new THREE.SphereGeometry(850, 16, 12);
-    const skyMat = new THREE.ShaderMaterial({
+    this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
@@ -150,7 +154,7 @@ class DefiladeArmorGame {
         }
       `,
     });
-    this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+    this.scene.add(new THREE.Mesh(skyGeo, this.skyMat));
 
     this.vfx = new VfxSystem(this.scene);
 
@@ -278,6 +282,20 @@ class DefiladeArmorGame {
       this.el.vehGrid.appendChild(btn);
     });
     this._renderBriefSpecs();
+
+    document.querySelectorAll('.map-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.sound.unlock();
+        const mid = btn.dataset.map;
+        if (mid === this.selectedMapId) return;
+        this.selectedMapId = mid;
+        document.querySelectorAll('.map-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        if (this.mapCache.has(mid)) {
+          this._activateMap(mid);
+          if (this.state === 'garage') this._buildGarageShowcase();
+        }
+      });
+    });
 
     document.querySelectorAll('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -420,8 +438,9 @@ class DefiladeArmorGame {
         const sin = Math.sin(this.camYaw);
         const rx = -dx * speed;
         const rz = -dy * speed;
-        this.camTargetX = clamp(this.camTargetX + rx * cos + rz * sin, -230, 370);
-        this.camTargetZ = clamp(this.camTargetZ - rx * sin + rz * cos, -260, 320);
+        const b = this.world?.bounds || { minX: -230, maxX: 370, minZ: -260, maxZ: 320 };
+        this.camTargetX = clamp(this.camTargetX + rx * cos + rz * sin, b.minX + 10, b.maxX - 10);
+        this.camTargetZ = clamp(this.camTargetZ - rx * sin + rz * cos, b.minZ + 10, b.maxZ - 10);
       },
       onToggleTacticalPause: () => this._toggleTacticalPause(),
       onToggleDirectControl: () => this._toggleDirectControl(),
@@ -494,22 +513,17 @@ class DefiladeArmorGame {
         gltfLoader.load(url, resolve, undefined, reject);
       });
 
-    const totalTasks = 2 + VEHICLES.length;
+    const totalTasks = 4 + VEHICLES.length;
     let done = 0;
     const bump = (label) => {
       done++;
       const pct = Math.round((done / totalTasks) * 100);
       this.el.loadBarFill.style.width = `${pct}%`;
-      this.el.startBtn.textContent = pct < 100 ? `${label} (${pct}%)` : '部署合成排 · 开始战术指挥';
+      this.el.startBtn.textContent = pct < 100 ? `${label} (${pct}%)` : '部署 5 车编队 · 进入战场';
     };
 
-    try {
-      const worldRes = await fetch('./assets/world_data.json');
-      const worldData = await worldRes.json();
-      bump('加载同安家园沙盘数据');
-
-      const mapGltf = await loadGlb('./assets/map.glb');
-      mapGltf.scene.traverse((obj) => {
+    const prepMapScene = (sceneObj) => {
+      sceneObj.traverse((obj) => {
         if (obj.isMesh) {
           obj.receiveShadow = true;
           if (obj.name.includes('Buildings') || obj.name.includes('Mass')) {
@@ -518,10 +532,21 @@ class DefiladeArmorGame {
           if (obj.material) obj.material.side = THREE.FrontSide;
         }
       });
-      this.scene.add(mapGltf.scene);
-      this.world = new GameWorld(this.scene, worldData, this.isDesktop);
-      this.minimap.bakeStatic(worldData);
-      bump('加载同安家园 3D 地图');
+      return sceneObj;
+    };
+
+    try {
+      // Load BOTH Tong'an Jiayuan & Kyiv Suburb maps (Kyiv GLB is only 90 KB!)
+      const [wuhanData, kyivData, wuhanGltf, kyivGltf] = await Promise.all([
+        fetch('./assets/world_data.json').then((r) => r.json()).then((d) => { bump('加载同安家园数据'); return d; }),
+        fetch('./assets/world_kyiv.json').then((r) => r.json()).then((d) => { bump('加载基辅郊区数据'); return d; }),
+        loadGlb('./assets/map.glb').then((g) => { bump('加载同安家园 3D 地图'); return g; }),
+        loadGlb('./assets/map_kyiv.glb').then((g) => { bump('加载基辅郊区 3D 地图'); return g; }),
+      ]);
+
+      this.mapCache.set('tongan', { worldData: wuhanData, glbScene: prepMapScene(wuhanGltf.scene) });
+      this.mapCache.set('kyiv', { worldData: kyivData, glbScene: prepMapScene(kyivGltf.scene) });
+      this._activateMap(this.selectedMapId);
 
       await Promise.all(
         VEHICLES.map(async (v) => {
@@ -539,12 +564,67 @@ class DefiladeArmorGame {
 
       this.state = 'garage';
       this.el.startBtn.disabled = false;
-      this.el.startBtn.textContent = '部署 5 车编队 · 进入同安家园战场';
+      this.el.startBtn.textContent = '部署 5 车编队 · 进入战场';
       this.el.loadBarWrap.classList.add('hidden');
       this._buildGarageShowcase();
     } catch (err) {
       console.error('Asset load error:', err);
       this.el.startBtn.textContent = '加载失败，请刷新重试';
+    }
+  }
+
+  _activateMap(mapId) {
+    const entry = this.mapCache.get(mapId);
+    if (!entry) return;
+
+    if (this.activeMapScene) {
+      this.scene.remove(this.activeMapScene);
+    }
+    if (this.world) {
+      this.world.dispose();
+    }
+
+    this.activeMapScene = entry.glbScene;
+    this.scene.add(this.activeMapScene);
+    this.world = new GameWorld(this.scene, entry.worldData, this.isDesktop);
+    this.minimap.bakeStatic(entry.worldData);
+
+    // Update atmospheric sky / fog / sun palette per map!
+    const sky = entry.worldData.sky || {
+      bg: '#9dc3df',
+      fog: '#b8d4e6',
+      fogDensity: 0.00145,
+      top: '#3a77b5',
+      horizon: '#cce2f0',
+      sunColor: '#fff4dc',
+      sunIntensity: 1.95,
+      hemiSky: '#dbeeff',
+      hemiGround: '#6b675c',
+    };
+    this.scene.background.set(sky.bg);
+    this.scene.fog.color.set(sky.fog);
+    this.scene.fog.density = sky.fogDensity;
+    this.skyMat.uniforms.topColor.value.set(sky.top);
+    this.skyMat.uniforms.horizonColor.value.set(sky.horizon);
+    this.sun.color.set(sky.sunColor);
+    this.sun.intensity = sky.sunIntensity;
+    this.hemi.color.set(sky.hemiSky);
+    this.hemi.groundColor.set(sky.hemiGround);
+
+    // Update UI map labels
+    const mapLabel = document.querySelector('.minimap-label');
+    if (mapLabel) {
+      mapLabel.textContent = mapId === 'kyiv' ? '基辅郊区 · 伊尔平河谷' : '同安家园 · 战术沙盘';
+    }
+    const kicker = document.querySelector('.garage-kicker');
+    if (kicker) {
+      kicker.textContent = mapId === 'kyiv'
+        ? 'UKRAINE · KYIV SUBURB (IRPIN VALLEY) · DEFILADE RTS'
+        : "WUHAN · TONG'AN JIAYUAN · DEFILADE TACTICAL RTS";
+    }
+    const titleEl = document.querySelector('.garage-title');
+    if (titleEl) {
+      titleEl.textContent = mapId === 'kyiv' ? '基辅郊区 · 装甲突击' : '同安家园 · 装甲突击';
     }
   }
 
@@ -604,20 +684,22 @@ class DefiladeArmorGame {
 
   _buildGarageShowcase() {
     this._clearGarageShowcase();
-    // Stage all 5 platoon vehicles (incl. 120mm Self-Propelled Mortar) on 后湖大道
-    const spots = [
-      [112, 169, 2.08],
-      [123, 177, 2.08],
-      [121, 159, 2.08],
-      [133, 169, 2.08],
-      [139, 158, 2.08],
-    ];
+    const spots = this.world?.data?.startFormation
+      ? this.world.data.startFormation.map(([, x, z, yaw]) => [x, z, yaw])
+      : [
+          [110, 170, 2.08],
+          [120, 179, 2.08],
+          [118, 160, 2.08],
+          [130, 171, 2.08],
+          [133, 156, 2.08],
+        ];
     VEHICLES.forEach((v, i) => {
       const rig = this._cloneVehicleRig(v.id, 'ally');
-      rig.root.position.set(spots[i][0], 0.14, spots[i][1]);
-      rig.root.rotation.y = spots[i][2];
+      const sp = spots[i] || spots[0];
+      rig.root.position.set(sp[0], 0.14, sp[1]);
+      rig.root.rotation.y = sp[2];
       if (v.isMortar && rig.gunPivot) {
-        rig.gunPivot.rotation.x = 0.62; // Classic elevated mortar barrel showcase pose!
+        rig.gunPivot.rotation.x = 0.62;
       }
       this.scene.add(rig.root);
       this.garageShowcase.push(rig);
@@ -746,8 +828,8 @@ class DefiladeArmorGame {
     this.world.resetDestructibles();
     this.input.reset();
 
-    // Deploy all 5 combined-arms armored vehicles (with 120mm SPM in rear fire-support position!)
-    const startFormation = [
+    // Deploy all 5 combined-arms armored vehicles (map-specific start formation)
+    const startFormation = this.world?.data?.startFormation || [
       ['mbt', 110, 170, 2.08],
       ['ifv', 120, 179, 2.08],
       ['afv6x6', 118, 160, 2.08],
@@ -756,11 +838,12 @@ class DefiladeArmorGame {
     ];
     this.allies = startFormation.map(([vid, x, z, yaw], slot) => this._spawnAllyUnit(vid, slot, x, z, yaw));
 
-    // Position Defilade oblique RTS camera overlooking all 5 vehicles & 后湖大道
-    this.camTargetX = 102;
-    this.camTargetZ = 178;
-    this.camYaw = 0.56;
-    this.camZoom = this.isDesktop ? 82 : 96;
+    // Position Defilade oblique RTS camera overlooking the platoon & battlefield
+    const camInit = this.world?.data?.cameraStart || { x: 102, z: 178, yaw: 0.56, zoom: 82 };
+    this.camTargetX = camInit.x;
+    this.camTargetZ = camInit.z;
+    this.camYaw = camInit.yaw;
+    this.camZoom = this.isDesktop ? camInit.zoom : camInit.zoom + 14;
     this.camPitchOffset = 0;
 
     this.wave = 1;
@@ -791,10 +874,16 @@ class DefiladeArmorGame {
       this._spawnWave(1);
     } else {
       this.el.hudWave.textContent = '自由';
-      this._toast('自由演练：左键框选编队，右键行军/集火，右键拖拽指定正面装甲朝向！');
-      this._spawnEnemy('afv6x6', 18, 224, -1.05, true);
-      this._spawnEnemy('afv8x8', -48, 264, -1.05, true);
-      this._spawnEnemy('ifv', 48, 128, -2.5, true);
+      const mapTitle = this.selectedMapId === 'kyiv' ? '基辅郊区 · 伊尔平河谷' : '同安家园';
+      this._toast(`${mapTitle} 自由演练：左键框选编队，右键行军/集火，按 5 指挥迫击炮曲射！`);
+      const freeSpawns = this.world?.data?.freeSpawns || [
+        ['afv6x6', 18, 224, -1.05],
+        ['afv8x8', -48, 264, -1.05],
+        ['ifv', 48, 128, -2.5],
+      ];
+      for (const [vid, x, z, yaw] of freeSpawns) {
+        this._spawnEnemy(vid, x, z, yaw, true);
+      }
     }
   }
 
@@ -1092,10 +1181,11 @@ class DefiladeArmorGame {
     }
     if (this.mode === 'wave') this.reinforceCharges--;
 
-    // Respawn on SE Houhu Avenue entry
+    // Respawn on map entry road
     this.scene.remove(deadSlot.rig.root);
     this._removeUnitPlate(deadSlot.id);
-    const fresh = this._spawnAllyUnit(deadSlot.cfg.id, deadSlot.slot, 134, 166, 2.08);
+    const [rx, rz, ryaw] = this.world?.data?.reinforceSpawn || [134, 166, 2.08];
+    const fresh = this._spawnAllyUnit(deadSlot.cfg.id, deadSlot.slot, rx, rz, ryaw);
     this.allies[deadSlot.slot] = fresh;
     this._buildPlatoonCards();
     this._syncSelectionVisuals();
@@ -1153,7 +1243,7 @@ class DefiladeArmorGame {
           ? ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm']
           : ['mbt', 'mbt', 'ifv', 'spm', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['spm'] : [])];
 
-    const candidates = [
+    const candidates = this.world?.data?.enemySpawns || [
       [-18, 248],
       [-76, 286],
       [-136, 322],
@@ -1183,7 +1273,8 @@ class DefiladeArmorGame {
       this._spawnEnemy(vid, chosen[0] + (Math.random() - 0.5) * 8, chosen[1] + (Math.random() - 0.5) * 8, yaw, false);
     });
 
-    this._toast(`第 ${waveNum} 波敌军装甲群已向后湖大道推进！（共 ${roster.length} 辆）`);
+    const mapLabel = this.selectedMapId === 'kyiv' ? '伊尔平河谷西岸' : '后湖大道';
+    this._toast(`第 ${waveNum} 波敌军装甲群已向${mapLabel}推进！（共 ${roster.length} 辆）`);
   }
 
   _spawnEnemy(vehicleId, x, z, yaw, passive = false) {
@@ -1952,13 +2043,14 @@ class DefiladeArmorGame {
   _updateCamera(dt) {
     if (this.state === 'garage') {
       this.garageOrbit += dt * 0.16;
-      const cx = 118;
-      const cz = 171;
-      const r = 46;
+      const cInit = this.world?.data?.cameraStart || { x: 118, z: 171 };
+      const cx = this.selectedMapId === 'kyiv' ? 168 : cInit.x;
+      const cz = this.selectedMapId === 'kyiv' ? 24 : cInit.z;
+      const r = this.selectedMapId === 'kyiv' ? 62 : 48;
       this.camera.fov = 44;
       this.camera.updateProjectionMatrix();
-      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, 34, cz + Math.sin(this.garageOrbit) * r);
-      this.camera.lookAt(cx, 1.5, cz);
+      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, this.selectedMapId === 'kyiv' ? 42 : 34, cz + Math.sin(this.garageOrbit) * r);
+      this.camera.lookAt(cx - (this.selectedMapId === 'kyiv' ? 24 : 0), 1.5, cz);
       this.sun.target.position.set(cx, 0, cz);
       this.sun.position.set(cx + 95, 165, cz + 80);
       return;
@@ -1997,8 +2089,9 @@ class DefiladeArmorGame {
       const panSpeed = (28 + this.camZoom * 0.72) * dt;
       const cos = Math.cos(this.camYaw);
       const sin = Math.sin(this.camYaw);
-      this.camTargetX = clamp(this.camTargetX + (nx * cos + nz * sin) * panSpeed, -230, 370);
-      this.camTargetZ = clamp(this.camTargetZ + (-nx * sin + nz * cos) * panSpeed, -260, 320);
+      const b = this.world?.bounds || { minX: -230, maxX: 370, minZ: -260, maxZ: 320 };
+      this.camTargetX = clamp(this.camTargetX + (nx * cos + nz * sin) * panSpeed, b.minX + 10, b.maxX - 10);
+      this.camTargetZ = clamp(this.camTargetZ + (-nx * sin + nz * cos) * panSpeed, b.minZ + 10, b.maxZ - 10);
     }
 
     // Dynamic pitch: steeper when zoomed out (macro view), lower oblique when zoomed in close!

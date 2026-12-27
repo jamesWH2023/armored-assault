@@ -23,19 +23,39 @@ function mulberry32(seed) {
 }
 
 /**
- * Generates a realistic furrowed tree bark texture (mottled plane/camphor bark).
+ * Generates a realistic furrowed tree bark texture (wuhan plane/camphor, scots pine, or white silver birch).
  */
-function createBarkTexture() {
+function createBarkTexture(kind = 'plane') {
   const w = 256;
   const h = 256;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  const rng = mulberry32(104729);
+  const rng = mulberry32(kind === 'birch' ? 30301 : kind === 'pine' ? 50507 : 104729);
 
-  // Base warm gray-brown bark
-  ctx.fillStyle = '#5a4a3c';
+  if (kind === 'birch') {
+    // Iconic Ukrainian Silver Birch: chalky white bark with dark horizontal lenticel dashes & dark base
+    ctx.fillStyle = '#e5e3dc';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 190; i++) {
+      const x = rng() * w;
+      const y = rng() * h;
+      const lw = 14 + rng() * 38;
+      const lh = 1.5 + rng() * 3.5;
+      ctx.fillStyle = rng() < 0.7 ? 'rgba(34, 32, 28, 0.78)' : 'rgba(138, 128, 114, 0.52)';
+      ctx.fillRect(x, y, lw, lh);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2.2);
+    return tex;
+  }
+
+  // Base warm gray-brown (plane/camphor) or reddish-brown (Scots pine)
+  ctx.fillStyle = kind === 'pine' ? '#63412c' : '#5a4a3c';
   ctx.fillRect(0, 0, w, h);
 
   // Vertical bark furrows & fissures
@@ -45,11 +65,19 @@ function createBarkTexture() {
     const bw = 2 + rng() * 6;
     const bh = 28 + rng() * 95;
     const shade = rng();
-    ctx.fillStyle = shade < 0.35
-      ? 'rgba(38, 29, 22, 0.55)'
-      : shade < 0.72
-        ? 'rgba(104, 89, 73, 0.42)'
-        : 'rgba(130, 118, 98, 0.32)'; // Plane-tree pale mottled bark patches
+    if (kind === 'pine') {
+      ctx.fillStyle = shade < 0.38
+        ? 'rgba(42, 24, 15, 0.58)'
+        : shade < 0.75
+          ? 'rgba(128, 78, 46, 0.45)'
+          : 'rgba(155, 98, 56, 0.36)';
+    } else {
+      ctx.fillStyle = shade < 0.35
+        ? 'rgba(38, 29, 22, 0.55)'
+        : shade < 0.72
+          ? 'rgba(104, 89, 73, 0.42)'
+          : 'rgba(130, 118, 98, 0.32)';
+    }
     ctx.fillRect(x, y, bw, bh);
   }
 
@@ -172,6 +200,18 @@ function createLeafClusterTexture(style = 'avenue') {
       ['#2e5c2b', '#569142'],
       ['#558f41', '#95cb64'],
     ],
+    pine: [
+      ['#18361c', '#2c572d'],
+      ['#1f4322', '#356835'],
+      ['#142d17', '#264d27'],
+      ['#274f28', '#41763d'],
+    ],
+    birch: [
+      ['#4a7330', '#8bb24a'],
+      ['#5d8434', '#a8c652'],
+      ['#3b6129', '#749c41'],
+      ['#789036', '#c6cf58'],
+    ],
     hedge: [
       ['#254f26', '#467c3b'],
       ['#2f612e', '#589444'],
@@ -181,30 +221,31 @@ function createLeafClusterTexture(style = 'avenue') {
   };
   const pal = palettes[style] || palettes.avenue;
   const lobed = style === 'avenue';
+  const isPine = style === 'pine';
 
   // 2. Back shaded inner leaves (builds rich dense depth so crown never looks sparse)
-  const backCount = style === 'hedge' ? 58 : 48;
+  const backCount = isPine ? 92 : style === 'hedge' ? 58 : 48;
   for (let i = 0; i < backCount; i++) {
     const r = Math.pow(rng(), 0.65) * size * 0.34;
     const a = rng() * Math.PI * 2;
     const lx = cx + Math.cos(a) * r;
     const ly = cy + Math.sin(a) * r * 0.92;
-    const leafLen = (style === 'hedge' ? 42 : 56) + rng() * 28;
-    const leafWid = leafLen * (lobed ? 0.56 : 0.44);
+    const leafLen = (isPine ? 54 : style === 'hedge' ? 42 : 56) + rng() * 28;
+    const leafWid = leafLen * (isPine ? 0.16 : lobed ? 0.56 : 0.44);
     const p = pal[i % 2]; // darker shades
     drawBotanicalLeaf(ctx, lx, ly, leafLen, leafWid, a + (rng() - 0.5) * 0.7, p[0], p[1], lobed);
   }
 
   // 3. Outer & twig-tip sunlit leaves (crisp organic serrated silhouette around the perimeter)
-  const frontCount = style === 'hedge' ? 76 : 64;
+  const frontCount = isPine ? 115 : style === 'hedge' ? 76 : 64;
   for (let i = 0; i < frontCount; i++) {
     const tip = twigTips[i % twigTips.length];
     const t = 0.25 + rng() * 0.95;
     const lx = cx + (tip.x - cx) * t + (rng() - 0.5) * 52;
     const ly = cy + (tip.y - cy) * t + (rng() - 0.5) * 48;
     const outAng = Math.atan2(ly - cy, lx - cx) + (rng() - 0.5) * 0.85;
-    const leafLen = (style === 'hedge' ? 36 : 48) + rng() * 26;
-    const leafWid = leafLen * (lobed ? 0.54 : 0.42);
+    const leafLen = (isPine ? 46 : style === 'hedge' ? 36 : 48) + rng() * 26;
+    const leafWid = leafLen * (isPine ? 0.15 : lobed ? 0.54 : 0.42);
     const p = pal[1 + (i % (pal.length - 1))];
     drawBotanicalLeaf(ctx, lx, ly, leafLen, leafWid, outAng, p[0], p[1], lobed);
   }
@@ -514,24 +555,80 @@ function attachWindShader(mat, windUniform, strength = 0.14) {
 }
 
 /**
- * Populates Tong'an Jiayuan with realistic botanical instanced trees, shrubs, and dappled shadows.
- * Returns { update(dt) } to animate the subtle GPU breeze.
+ * Builds a tall Ukrainian Polesia Scots Pine prototype (straight reddish-brown trunk + tiered evergreen needle boughs).
+ */
+function buildPinePrototype(cardSegs = 2) {
+  const rng = mulberry32(618033);
+  const trunkParts = [];
+  const leafParts = [];
+
+  // Tall straight slightly tapering pine trunk (9.2 m)
+  trunkParts.push(buildBranchSegment(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.03, 1.1, 0.01), 0.34, 0.25, 7, 1));
+  trunkParts.push(buildBranchSegment(new THREE.Vector3(0.03, 1.0, 0.01), new THREE.Vector3(0.05, 8.8, -0.02), 0.25, 0.07, 7, 3));
+
+  const crownCenter = new THREE.Vector3(0, 6.2, 0);
+  const crownRadius = 3.6;
+
+  // 4 Conical tiers of radiating pine needle clusters (wider below, pointed conical crown top)
+  const tiers = [
+    { y: 3.8, r: 2.35, n: 5, sz: 2.85 },
+    { y: 5.5, r: 1.95, n: 5, sz: 2.55 },
+    { y: 7.2, r: 1.35, n: 4, sz: 2.15 },
+    { y: 8.7, r: 0.55, n: 3, sz: 1.75 },
+  ];
+
+  for (const tier of tiers) {
+    for (let k = 0; k < tier.n; k++) {
+      const az = (k / tier.n) * Math.PI * 2 + tier.y * 0.9 + (rng() - 0.5) * 0.4;
+      const tip = new THREE.Vector3(Math.cos(az) * tier.r, tier.y - 0.25, Math.sin(az) * tier.r);
+      if (tier.r > 0.8) {
+        trunkParts.push(buildBranchSegment(new THREE.Vector3(0, tier.y + 0.15, 0), tip, 0.08, 0.03, 4, 1));
+      }
+      // Horizontal umbrella pine bough pad + slight angled side card
+      for (let c = 0; c < 2; c++) {
+        const pos = tip.clone().add(new THREE.Vector3((rng() - 0.5) * 0.45, c * 0.38, (rng() - 0.5) * 0.45));
+        const tiltX = c === 0 ? -Math.PI * 0.5 + (rng() - 0.5) * 0.45 : (rng() - 0.5) * 0.85;
+        const rot = new THREE.Euler(tiltX, rng() * Math.PI * 2, (rng() - 0.5) * 0.4, 'YXZ');
+        leafParts.push(buildLeafCard(pos, tier.sz * (0.9 + rng() * 0.25), rot, tip, crownCenter, crownRadius, rng, cardSegs));
+      }
+    }
+  }
+
+  return {
+    trunkGeo: mergeSimpleGeos(trunkParts),
+    crownGeo: mergeSimpleGeos(leafParts),
+  };
+}
+
+/**
+ * Populates a map with realistic botanical instanced trees, shrubs, and dappled shadows.
+ * Supports themes: 'wuhan' (Plane/Camphor + Osmanthus) and 'kyiv' (Scots Pine + Silver Birch).
  */
 export function buildRealisticVegetation(scene, worldData, castShadows = true) {
   const aveRaw = worldData.treesAvenue || [];
   const garRaw = worldData.treesGarden || [];
   const hdgRaw = worldData.hedges || [];
+  const isKyiv = worldData.foliageTheme === 'kyiv';
+
+  const group = new THREE.Group();
+  group.name = 'BotanicalVegetation';
+  scene.add(group);
 
   const windUniform = { value: 0 };
-  const barkTex = createBarkTexture();
-  const aveLeafTex = createLeafClusterTexture('avenue');
-  const garLeafTex = createLeafClusterTexture('garden');
+  const aveBarkTex = createBarkTexture(isKyiv ? 'pine' : 'plane');
+  const garBarkTex = createBarkTexture(isKyiv ? 'birch' : 'plane');
+  const aveLeafTex = createLeafClusterTexture(isKyiv ? 'pine' : 'avenue');
+  const garLeafTex = createLeafClusterTexture(isKyiv ? 'birch' : 'garden');
   const hdgLeafTex = createLeafClusterTexture('hedge');
   const shadowDiscTex = createGroundShadowTexture();
 
-  const barkMat = new THREE.MeshLambertMaterial({
-    map: barkTex,
-    color: 0xd8cec2,
+  const aveBarkMat = new THREE.MeshLambertMaterial({
+    map: aveBarkTex,
+    color: isKyiv ? 0xd8c2b0 : 0xd8cec2,
+  });
+  const garBarkMat = new THREE.MeshLambertMaterial({
+    map: garBarkTex,
+    color: isKyiv ? 0xf6f4ee : 0xd8cec2,
   });
 
   const makeLeafMaterial = (tex, swayStrength) => {
@@ -553,12 +650,12 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
       side: THREE.DoubleSide,
     });
 
-  const aveLeafMat = makeLeafMaterial(aveLeafTex, 0.16);
-  const garLeafMat = makeLeafMaterial(garLeafTex, 0.14);
+  const aveLeafMat = makeLeafMaterial(aveLeafTex, isKyiv ? 0.11 : 0.16);
+  const garLeafMat = makeLeafMaterial(garLeafTex, 0.16);
   const hdgLeafMat = makeLeafMaterial(hdgLeafTex, 0.06);
 
   const cardSegs = castShadows ? 2 : 1;
-  const aveProto = buildTreePrototype('avenue', cardSegs);
+  const aveProto = isKyiv ? buildPinePrototype(cardSegs) : buildTreePrototype('avenue', cardSegs);
   const garProto = buildTreePrototype('garden', cardSegs);
   const shrubProto = buildShrubPrototype(1);
 
@@ -566,9 +663,9 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
   const rng = mulberry32(20261227);
   const shadowDiscs = [];
 
-  // 1. Broad Avenue Trees (后湖大道 & 主干道行道树: 法国梧桐 / 香樟)
+  // 1. Avenue / Pine Trees
   if (aveRaw.length > 0) {
-    const trunkInst = new THREE.InstancedMesh(aveProto.trunkGeo, barkMat, aveRaw.length);
+    const trunkInst = new THREE.InstancedMesh(aveProto.trunkGeo, aveBarkMat, aveRaw.length);
     const crownInst = new THREE.InstancedMesh(aveProto.crownGeo, aveLeafMat, aveRaw.length);
     crownInst.customDepthMaterial = makeAlphaDepthMat(aveLeafTex);
     trunkInst.castShadow = castShadows;
@@ -576,26 +673,33 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     crownInst.castShadow = castShadows;
     crownInst.receiveShadow = true;
 
-    const aveTints = [
-      new THREE.Color(0xdcf0cc),
-      new THREE.Color(0xc8e4b6),
-      new THREE.Color(0xe6f2c8),
-      new THREE.Color(0xbad9ae),
-      new THREE.Color(0xe8e5b0), // Occasional warm sunlit autumn-tinted plane tree
-    ];
+    const aveTints = isKyiv
+      ? [
+          new THREE.Color(0xc2dbc0),
+          new THREE.Color(0xb2cfb4),
+          new THREE.Color(0xd0e2c8),
+          new THREE.Color(0xa6c4aa),
+        ]
+      : [
+          new THREE.Color(0xdcf0cc),
+          new THREE.Color(0xc8e4b6),
+          new THREE.Color(0xe6f2c8),
+          new THREE.Color(0xbad9ae),
+          new THREE.Color(0xe8e5b0),
+        ];
 
     aveRaw.forEach((t, i) => {
-      const sc = Math.max(0.82, Math.min(1.42, (t[2] || 1) * (0.98 + rng() * 0.24)));
-      const tiltX = (rng() - 0.5) * 0.07;
-      const tiltZ = (rng() - 0.5) * 0.07;
+      const sc = Math.max(0.82, Math.min(1.48, (t[2] || 1) * (0.98 + rng() * 0.24)));
+      const tiltX = (rng() - 0.5) * 0.06;
+      const tiltZ = (rng() - 0.5) * 0.06;
       dummy.position.set(t[0], 0.1, t[1]);
       dummy.rotation.set(tiltX, (t[3] || 0) + rng() * 6.28, tiltZ);
-      dummy.scale.set(sc, sc * (0.94 + rng() * 0.16), sc);
+      dummy.scale.set(sc, sc * (0.94 + rng() * 0.18), sc);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
       crownInst.setMatrixAt(i, dummy.matrix);
       crownInst.setColorAt(i, aveTints[i % aveTints.length]);
-      shadowDiscs.push({ x: t[0], z: t[1], r: 3.7 * sc });
+      shadowDiscs.push({ x: t[0], z: t[1], r: (isKyiv ? 3.2 : 3.7) * sc });
     });
 
     trunkInst.instanceMatrix.needsUpdate = true;
@@ -603,12 +707,12 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
     trunkInst.frustumCulled = false;
     crownInst.frustumCulled = false;
-    scene.add(trunkInst, crownInst);
+    group.add(trunkInst, crownInst);
   }
 
-  // 2. Courtyard & Garden Trees (小区庭院乔木: 桂花 / 樟树 / 景观树)
+  // 2. Courtyard / Silver Birch Trees
   if (garRaw.length > 0) {
-    const trunkInst = new THREE.InstancedMesh(garProto.trunkGeo, barkMat, garRaw.length);
+    const trunkInst = new THREE.InstancedMesh(garProto.trunkGeo, garBarkMat, garRaw.length);
     const crownInst = new THREE.InstancedMesh(garProto.crownGeo, garLeafMat, garRaw.length);
     crownInst.customDepthMaterial = makeAlphaDepthMat(garLeafTex);
     trunkInst.castShadow = castShadows;
@@ -616,27 +720,34 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     crownInst.castShadow = castShadows;
     crownInst.receiveShadow = true;
 
-    const garTints = [
-      new THREE.Color(0xdaf0c6),
-      new THREE.Color(0xc5e3b0),
-      new THREE.Color(0xeaf2c2),
-      new THREE.Color(0xb8d9a8),
-      new THREE.Color(0xd2e8bc),
-      new THREE.Color(0xf2d99b), // Subtle golden osmanthus / ginkgo courtyard accent
-    ];
+    const garTints = isKyiv
+      ? [
+          new THREE.Color(0xe8e8b4),
+          new THREE.Color(0xd5e4b2),
+          new THREE.Color(0xf2da94), // Golden Ukrainian autumn birch
+          new THREE.Color(0xc8dca8),
+          new THREE.Color(0xe4c77c),
+        ]
+      : [
+          new THREE.Color(0xdaf0c6),
+          new THREE.Color(0xc5e3b0),
+          new THREE.Color(0xeaf2c2),
+          new THREE.Color(0xb8d9a8),
+          new THREE.Color(0xd2e8bc),
+          new THREE.Color(0xf2d99b),
+        ];
 
     garRaw.forEach((t, i) => {
-      const sc = Math.max(0.68, Math.min(1.32, (t[2] || 1) * (0.82 + rng() * 0.28)));
+      const sc = Math.max(0.68, Math.min(1.36, (t[2] || 1) * (0.86 + rng() * 0.28)));
       const tiltX = (rng() - 0.5) * 0.08;
       const tiltZ = (rng() - 0.5) * 0.08;
       dummy.position.set(t[0], 0.1, t[1]);
       dummy.rotation.set(tiltX, (t[3] || 0) + rng() * 6.28, tiltZ);
-      dummy.scale.set(sc, sc * (0.9 + rng() * 0.22), sc);
+      dummy.scale.set(sc, sc * (0.94 + rng() * 0.22), sc);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
       crownInst.setMatrixAt(i, dummy.matrix);
-      // Use golden accent sparingly (~1 in 12 courtyard trees)
-      const tint = i % 12 === 0 ? garTints[5] : garTints[i % 5];
+      const tint = isKyiv ? garTints[i % garTints.length] : (i % 12 === 0 ? garTints[5] : garTints[i % 5]);
       crownInst.setColorAt(i, tint);
       shadowDiscs.push({ x: t[0], z: t[1], r: 2.6 * sc });
     });
@@ -646,20 +757,27 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
     trunkInst.frustumCulled = false;
     crownInst.frustumCulled = false;
-    scene.add(trunkInst, crownInst);
+    group.add(trunkInst, crownInst);
   }
 
-  // 3. Organic Leafy Shrubs & Hedges (小区绿篱灌木丛)
+  // 3. Organic Leafy Shrubs & Hedges
   if (hdgRaw.length > 0) {
     const shrubInst = new THREE.InstancedMesh(shrubProto, hdgLeafMat, hdgRaw.length);
     shrubInst.receiveShadow = true;
 
-    const hdgTints = [
-      new THREE.Color(0xcce4b8),
-      new THREE.Color(0xd8ebc4),
-      new THREE.Color(0xbad6a6),
-      new THREE.Color(0xe2efc0),
-    ];
+    const hdgTints = isKyiv
+      ? [
+          new THREE.Color(0xbac994),
+          new THREE.Color(0xcad49e),
+          new THREE.Color(0xa8ba84),
+          new THREE.Color(0xd6cc8c),
+        ]
+      : [
+          new THREE.Color(0xcce4b8),
+          new THREE.Color(0xd8ebc4),
+          new THREE.Color(0xbad6a6),
+          new THREE.Color(0xe2efc0),
+        ];
 
     hdgRaw.forEach((h, i) => {
       const sc = Math.max(0.65, Math.min(1.38, (h[2] || 1) * (0.88 + rng() * 0.25)));
@@ -674,10 +792,10 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     shrubInst.instanceMatrix.needsUpdate = true;
     if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
     shrubInst.frustumCulled = false;
-    scene.add(shrubInst);
+    group.add(shrubInst);
   }
 
-  // 4. Soft grounded canopy AO disc under every tree (grounds trunks onto asphalt & turf)
+  // 4. Soft grounded canopy AO disc under every tree
   if (shadowDiscs.length > 0) {
     const discGeo = new THREE.PlaneGeometry(2, 2);
     discGeo.rotateX(-Math.PI / 2);
@@ -697,12 +815,29 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     });
     discInst.instanceMatrix.needsUpdate = true;
     discInst.frustumCulled = false;
-    scene.add(discInst);
+    group.add(discInst);
   }
 
   return {
+    group,
     update(dt) {
       windUniform.value += dt;
+    },
+    dispose() {
+      scene.remove(group);
+      group.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+      aveBarkTex.dispose();
+      garBarkTex.dispose();
+      aveLeafTex.dispose();
+      garLeafTex.dispose();
+      hdgLeafTex.dispose();
+      shadowDiscTex.dispose();
     },
   };
 }

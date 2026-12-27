@@ -52,7 +52,7 @@ export class Minimap {
   }
 
   bakeStatic(worldData) {
-    this.bounds = { minX: -250, maxX: 390, minZ: -300, maxZ: 340 };
+    this.bounds = worldData.minimapBounds || { minX: -250, maxX: 390, minZ: -300, maxZ: 340 };
     const ctx = this.staticCanvas.getContext('2d');
     const w = this.staticCanvas.width;
     const h = this.staticCanvas.height;

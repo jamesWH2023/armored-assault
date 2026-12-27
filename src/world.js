@@ -24,23 +24,27 @@ export class GameWorld {
     this.destructGroup.name = 'Destructibles';
     this.scene.add(this.destructGroup);
 
-    // Key road patrol & combat waypoints along 后湖大道, 东侧干道, and 小区入口广场
-    this.waypoints = [
-      new THREE.Vector3(127, 0, 164),   // SE Entrance junction on 后湖大道
-      new THREE.Vector3(76, 0, 194),    // Houhu Ave mid-east
-      new THREE.Vector3(12, 0, 232),    // Houhu Ave front of Retail strip
-      new THREE.Vector3(-60, 0, 276),   // Houhu Ave mid-west
-      new THREE.Vector3(-135, 0, 322),  // Houhu Ave west
-      new THREE.Vector3(215, 0, 118),   // Houhu Ave east
-      new THREE.Vector3(315, 0, 72),    // East crossroads
-      new THREE.Vector3(346, 0, -24),   // East avenue mid
-      new THREE.Vector3(368, 0, -110),  // East avenue north
-      new THREE.Vector3(78, 0, 92),     // Inside SE entrance lane
-      new THREE.Vector3(18, 0, 132),    // Inside south lane
-      new THREE.Vector3(-42, 0, 152),   // Inside courtyard plaza east
-      new THREE.Vector3(-118, 0, 158),  // South garden roundabout
-      new THREE.Vector3(-102, 0, 93),   // Fountain roundabout
-    ];
+    // Use map-defined waypoints when available (Kyiv suburb), else Tong'an Jiayuan defaults
+    if (Array.isArray(worldData.waypoints) && worldData.waypoints.length > 0) {
+      this.waypoints = worldData.waypoints.map(([x, z]) => new THREE.Vector3(x, 0, z));
+    } else {
+      this.waypoints = [
+        new THREE.Vector3(127, 0, 164),   // SE Entrance junction on 后湖大道
+        new THREE.Vector3(76, 0, 194),    // Houhu Ave mid-east
+        new THREE.Vector3(12, 0, 232),    // Houhu Ave front of Retail strip
+        new THREE.Vector3(-60, 0, 276),   // Houhu Ave mid-west
+        new THREE.Vector3(-135, 0, 322),  // Houhu Ave west
+        new THREE.Vector3(215, 0, 118),   // Houhu Ave east
+        new THREE.Vector3(315, 0, 72),    // East crossroads
+        new THREE.Vector3(346, 0, -24),   // East avenue mid
+        new THREE.Vector3(368, 0, -110),  // East avenue north
+        new THREE.Vector3(78, 0, 92),     // Inside SE entrance lane
+        new THREE.Vector3(18, 0, 132),    // Inside south lane
+        new THREE.Vector3(-42, 0, 152),   // Inside courtyard plaza east
+        new THREE.Vector3(-118, 0, 158),  // South garden roundabout
+        new THREE.Vector3(-102, 0, 93),   // Fountain roundabout
+      ];
+    }
 
     this._buildInstancedFoliage();
     this.resetDestructibles();
@@ -52,6 +56,22 @@ export class GameWorld {
 
   update(dt) {
     this.foliage?.update(dt);
+  }
+
+  dispose() {
+    this.foliage?.dispose();
+    while (this.destructGroup.children.length > 0) {
+      const ch = this.destructGroup.children[0];
+      this.destructGroup.remove(ch);
+      ch.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+    this.scene.remove(this.destructGroup);
   }
 
   resetDestructibles() {
@@ -99,7 +119,88 @@ export class GameWorld {
     const awningMat = () => new THREE.MeshLambertMaterial({ color: 0xd97706 });
     const glassMat = () => new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.2, roughness: 0.15, transparent: true, opacity: 0.72 });
 
-    // 1. Iconic SE Community Entrance Gate (同安家园东南门道闸与门楼)
+    const buildGateMesh = () => {
+      const g = new THREE.Group();
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), concreteMat());
+      pL.position.set(-4.8, 2.4, 0);
+      const pR = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), concreteMat());
+      pR.position.set(4.8, 2.4, 0);
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.9, 2.8), slateMat());
+      canopy.position.set(0, 5.1, 0);
+      const boom = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.22, 0.22), redMat());
+      boom.position.set(0, 1.15, 0.5);
+      const booth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.0), glassMat());
+      booth.position.set(-2.5, 1.3, 0);
+      g.add(pL, pR, canopy, boom, booth);
+      return g;
+    };
+
+    const buildBarricadeMesh = () => {
+      const g = new THREE.Group();
+      for (let k = -1; k <= 1; k++) {
+        const blk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 0.85), concreteMat());
+        blk.position.set(k * 2.0, 0.58, 0);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.24, 0.88), redMat());
+        stripe.position.set(k * 2.0, 0.92, 0);
+        g.add(blk, stripe);
+      }
+      return g;
+    };
+
+    const buildLampMesh = () => {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 7.2, 6), steelMat());
+      pole.position.set(0, 3.6, 0);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 0.14), steelMat());
+      arm.position.set(1.0, 7.1, 0);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.2, 0.35), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+      head.position.set(1.9, 6.96, 0);
+      g.add(pole, arm, head);
+      return g;
+    };
+
+    const buildRetailMesh = () => {
+      const g = new THREE.Group();
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 1.4), brickMat());
+      wall.position.set(0, 1.8, -0.8);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(6.6, 2.8, 0.25), glassMat());
+      glass.position.set(0, 1.45, 0.45);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.35, 3.2), awningMat());
+      awning.position.set(0, 3.65, 0.8);
+      awning.rotation.x = 0.18;
+      g.add(wall, glass, awning);
+      return g;
+    };
+
+    const buildBrickWallMesh = () => {
+      const g = new THREE.Group();
+      const w = new THREE.Mesh(new THREE.BoxGeometry(7.0, 1.9, 0.7), brickMat());
+      w.position.set(0, 0.95, 0);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.24, 0.95), concreteMat());
+      cap.position.set(0, 1.98, 0);
+      g.add(w, cap);
+      return g;
+    };
+
+    // If map JSON defines custom destructiblesSpec (e.g. Kyiv Suburb bridgehead & village), spawn those!
+    if (Array.isArray(this.data.destructiblesSpec) && this.data.destructiblesSpec.length > 0) {
+      for (const spec of this.data.destructiblesSpec) {
+        if (spec.kind === 'gate') {
+          addProp({ id: spec.id, name: spec.name, x: spec.x, z: spec.z, radius: 5.5, hp: 260, ramMass: 18, color: 0xb8b2a6, sound: 'ramming_gate_collapse', debrisCount: 18, angle: spec.angle || 0, buildMesh: buildGateMesh });
+        } else if (spec.kind === 'barricade') {
+          addProp({ id: spec.id, name: spec.name, x: spec.x, z: spec.z, radius: 3.1, hp: 150, ramMass: 15, color: 0x9ca3af, sound: 'building_hit_collapse', debrisCount: 10, angle: spec.angle || 0, buildMesh: buildBarricadeMesh });
+        } else if (spec.kind === 'lamp') {
+          addProp({ id: spec.id, name: spec.name, x: spec.x, z: spec.z, radius: 1.5, hp: 55, ramMass: 8, color: 0x64748b, sound: 'ramming_gate_collapse', debrisCount: 6, angle: spec.angle || 0, buildMesh: buildLampMesh });
+        } else if (spec.kind === 'retail') {
+          addProp({ id: spec.id, name: spec.name, x: spec.x, z: spec.z, radius: 4.5, hp: 210, ramMass: 24, color: 0xc87958, sound: 'building_hit_collapse', debrisCount: 16, angle: spec.angle || 0, buildMesh: buildRetailMesh });
+        } else if (spec.kind === 'brickwall') {
+          addProp({ id: spec.id, name: spec.name, x: spec.x, z: spec.z, radius: 3.6, hp: 170, ramMass: 20, color: 0xa65d47, sound: 'building_hit_collapse', debrisCount: 12, angle: spec.angle || 0, buildMesh: buildBrickWallMesh });
+        }
+      }
+      return;
+    }
+
+    // Default Tong'an Jiayuan destructibles
     const gateAngle = 0.56;
     addProp({
       id: 'se_gate',
@@ -113,21 +214,7 @@ export class GameWorld {
       sound: 'ramming_gate_collapse',
       debrisCount: 18,
       angle: gateAngle,
-      buildMesh: () => {
-        const g = new THREE.Group();
-        const pL = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), concreteMat());
-        pL.position.set(-4.8, 2.4, 0);
-        const pR = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), concreteMat());
-        pR.position.set(4.8, 2.4, 0);
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.9, 2.8), slateMat());
-        canopy.position.set(0, 5.1, 0);
-        const boom = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.22, 0.22), redMat());
-        boom.position.set(0, 1.15, 0.5);
-        const booth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.0), glassMat());
-        booth.position.set(-2.5, 1.3, 0);
-        g.add(pL, pR, canopy, boom, booth);
-        return g;
-      },
+      buildMesh: buildGateMesh,
     });
 
     // 2. Roadside Concrete & Steel Barricades along Houhu Avenue (后湖大道掩体路障)
@@ -155,17 +242,7 @@ export class GameWorld {
         sound: 'building_hit_collapse',
         debrisCount: 10,
         angle: ang,
-        buildMesh: () => {
-          const g = new THREE.Group();
-          for (let k = -1; k <= 1; k++) {
-            const blk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 0.85), concreteMat());
-            blk.position.set(k * 2.0, 0.58, 0);
-            const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.24, 0.88), redMat());
-            stripe.position.set(k * 2.0, 0.92, 0);
-            g.add(blk, stripe);
-          }
-          return g;
-        },
+        buildMesh: buildBarricadeMesh,
       });
     });
 
@@ -192,17 +269,7 @@ export class GameWorld {
         color: 0x64748b,
         sound: 'ramming_gate_collapse',
         debrisCount: 6,
-        buildMesh: () => {
-          const g = new THREE.Group();
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 7.2, 6), steelMat());
-          pole.position.set(0, 3.6, 0);
-          const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 0.14), steelMat());
-          arm.position.set(1.0, 7.1, 0);
-          const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.2, 0.35), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
-          head.position.set(1.9, 6.96, 0);
-          g.add(pole, arm, head);
-          return g;
-        },
+        buildMesh: buildLampMesh,
       });
     });
 
@@ -226,18 +293,7 @@ export class GameWorld {
         sound: 'building_hit_collapse',
         debrisCount: 16,
         angle: ang,
-        buildMesh: () => {
-          const g = new THREE.Group();
-          const wall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 1.4), brickMat());
-          wall.position.set(0, 1.8, -0.8);
-          const glass = new THREE.Mesh(new THREE.BoxGeometry(6.6, 2.8, 0.25), glassMat());
-          glass.position.set(0, 1.45, 0.45);
-          const awning = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.35, 3.2), awningMat());
-          awning.position.set(0, 3.65, 0.8);
-          awning.rotation.x = 0.18;
-          g.add(wall, glass, awning);
-          return g;
-        },
+        buildMesh: buildRetailMesh,
       });
     });
 
@@ -261,15 +317,7 @@ export class GameWorld {
         sound: 'building_hit_collapse',
         debrisCount: 12,
         angle: ang,
-        buildMesh: () => {
-          const g = new THREE.Group();
-          const w = new THREE.Mesh(new THREE.BoxGeometry(7.0, 1.9, 0.7), brickMat());
-          w.position.set(0, 0.95, 0);
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.24, 0.95), concreteMat());
-          cap.position.set(0, 1.98, 0);
-          g.add(w, cap);
-          return g;
-        },
+        buildMesh: buildBrickWallMesh,
       });
     });
   }
@@ -283,14 +331,24 @@ export class GameWorld {
     let nz = Math.max(this.bounds.minZ + 10, Math.min(this.bounds.maxZ - 10, z));
     let hitWall = nx !== x || nz !== z;
 
-    // Keep out of Huangxiao River (NW diagonal corridor: x + z < -255 approximately)
-    // River polyline runs roughly along (-352, 73) -> (-205, -79) -> (-28, -241) -> (154, -391)
-    const riverPlane = nx + nz;
-    if (riverPlane < -248) {
-      const push = (-248 - riverPlane) * 0.5;
-      nx += push;
-      nz += push;
-      hitWall = true;
+    // River barrier: Kyiv Irpin River (vertical band with 2 passable bridges!) vs Tong'an Jiayuan Huangxiao River
+    const rb = this.data.riverBarrier;
+    if (rb && rb.type === 'verticalBand') {
+      const onBridge = (rb.bridges || []).some((br) => nz >= br.zMin && nz <= br.zMax);
+      if (!onBridge && nx > rb.xMin - radius && nx < rb.xMax + radius) {
+        const midX = (rb.xMin + rb.xMax) * 0.5;
+        if (nx < midX) nx = rb.xMin - radius;
+        else nx = rb.xMax + radius;
+        hitWall = true;
+      }
+    } else {
+      const riverPlane = nx + nz;
+      if (riverPlane < -248) {
+        const push = (-248 - riverPlane) * 0.5;
+        nx += push;
+        nz += push;
+        hitWall = true;
+      }
     }
 
     // Building OBB circle-box pushout (2 iterations for crisp corners)
