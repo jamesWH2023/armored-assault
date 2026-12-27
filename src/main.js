@@ -720,8 +720,10 @@ class DefiladeArmorGame {
     this.enemies = [];
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
-      p.mesh.geometry.dispose();
-      p.mesh.material.dispose();
+      p.mesh.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
     }
     this.projectiles = [];
     for (const k of this.pickups) {
@@ -1371,27 +1373,47 @@ class DefiladeArmorGame {
     const isHeavy = cfg.id === 'mbt' || isMortarArc;
     const launchDir = vel.clone().normalize();
 
+    // Multi-layer incandescent shell + glowing tracer halo
+    const projGroup = new THREE.Group();
+    const coreColor = isMortarArc ? 0xffe49c : ammoType === 'HE' ? 0xffbe55 : shooter.team === 'ally' ? 0xfffce0 : 0xff8080;
+    const haloColor = isMortarArc ? 0xff7b00 : ammoType === 'HE' ? 0xff6a00 : shooter.team === 'ally' ? 0xfbbf24 : 0xef4444;
+
     const boltGeo = new THREE.BoxGeometry(
-      isMortarArc ? 0.36 : isHeavy ? 0.28 : 0.16,
-      isMortarArc ? 0.36 : isHeavy ? 0.28 : 0.16,
-      isMortarArc ? 2.4 : isHeavy ? 3.5 : 2.2,
+      isMortarArc ? 0.28 : isHeavy ? 0.22 : 0.14,
+      isMortarArc ? 0.28 : isHeavy ? 0.22 : 0.14,
+      isMortarArc ? 1.8 : isHeavy ? 4.6 : 2.9,
     );
-    const boltMat = new THREE.MeshBasicMaterial({
-      color: isMortarArc ? 0xff9f1c : ammoType === 'HE' ? 0xff7b00 : shooter.team === 'ally' ? 0xfef08a : 0xff4d4d,
+    const boltMat = new THREE.MeshBasicMaterial({ color: coreColor });
+    projGroup.add(new THREE.Mesh(boltGeo, boltMat));
+
+    // Additive incandescent glow halo attached to shell nose/tail
+    const haloMat = new THREE.SpriteMaterial({
+      map: this.vfx.glowTex,
+      color: haloColor,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
-    const mesh = new THREE.Mesh(boltGeo, boltMat);
-    mesh.position.copy(muzzleWorld);
-    mesh.lookAt(muzzleWorld.clone().add(launchDir));
-    this.scene.add(mesh);
+    const halo = new THREE.Sprite(haloMat);
+    const haloSize = isMortarArc ? 3.2 : isHeavy ? 2.4 : 1.35;
+    halo.scale.set(haloSize, haloSize, 1);
+    projGroup.add(halo);
+
+    projGroup.position.copy(muzzleWorld);
+    projGroup.lookAt(muzzleWorld.clone().add(launchDir));
+    this.scene.add(projGroup);
 
     this.projectiles.push({
-      mesh,
+      mesh: projGroup,
       pos: muzzleWorld.clone(),
       vel,
       team: shooter.team,
       shooter,
       ammoType: isMortarArc ? 'HE' : ammoType,
       isMortarArc,
+      isHeavy,
+      trailTimer: 0,
       damage: shooter.team === 'ally' ? dmg : Math.round(dmg * 0.45),
       splashRadius: ammoType === 'HE' || isMortarArc ? cfg.splashRadius : 2.2,
       life,
@@ -1399,8 +1421,11 @@ class DefiladeArmorGame {
     });
 
     shooter.recoil = cfg.recoilDist;
-    this.vfx.spawnMuzzleFlash(muzzleWorld, launchDir, isHeavy);
+    this.vfx.spawnMuzzleFlash(muzzleWorld, launchDir, isHeavy, isMortarArc);
     const distToCam = Math.hypot(shooter.x - this.camTargetX, shooter.z - this.camTargetZ);
+    if (isHeavy && distToCam < 110) {
+      this.cameraShake = Math.max(this.cameraShake, 0.22);
+    }
     this.sound.play(cfg.soundKey, { volume: shooter.team === 'ally' ? 0.95 : 0.78, rate: isMortarArc ? 0.84 : 1.0, distance: distToCam * 0.75 });
   }
 
@@ -1953,6 +1978,15 @@ class DefiladeArmorGame {
       pr.mesh.position.copy(pr.pos);
       pr.mesh.lookAt(pr.pos.clone().add(pr.vel));
 
+      // Emit parabolic mortar smoke arc puffs & supersonic heavy cannon wake
+      if (pr.isMortarArc || pr.isHeavy) {
+        pr.trailTimer -= dt;
+        if (pr.trailTimer <= 0) {
+          pr.trailTimer = pr.isMortarArc ? 0.045 : 0.028;
+          this.vfx.spawnTrailPuff(pr.pos, pr.isMortarArc);
+        }
+      }
+
       let hit = false;
       const steps = 3;
       for (let s = 1; s <= steps; s++) {
@@ -2019,15 +2053,22 @@ class DefiladeArmorGame {
   }
 
   _explodeProjectile(pr, pos, surface) {
-    const scale = pr.ammoType === 'HE' ? 1.25 : 0.72;
-    this.vfx.spawnExplosion(pos, scale, surface);
-    if (surface === 'building') {
-      this.vfx.spawnDebrisBurst(pos, pr.ammoType === 'HE' ? 8 : 4, 0xc4b8a6, 9, [0.22, 0.55]);
+    const scale = pr.isMortarArc ? 1.85 : pr.ammoType === 'HE' ? 1.35 : 0.82;
+    const style = pr.isMortarArc ? 'mortar' : surface;
+    this.vfx.spawnExplosion(pos, scale, style);
+    if (surface === 'building' || pr.isMortarArc) {
+      this.vfx.spawnDebrisBurst(pos, pr.isMortarArc ? 14 : pr.ammoType === 'HE' ? 9 : 4, pr.isMortarArc ? 0x6b5c49 : 0xc4b8a6, pr.isMortarArc ? 15 : 10, [0.24, 0.68]);
     }
     const dist = Math.hypot(pos.x - this.camTargetX, pos.z - this.camTargetZ);
+    if (pr.isMortarArc && dist < 140) {
+      this.cameraShake = Math.max(this.cameraShake, 0.62);
+    } else if (pr.ammoType === 'HE' && dist < 100) {
+      this.cameraShake = Math.max(this.cameraShake, 0.34);
+    }
     this.sound.play(surface === 'building' ? 'building_hit_collapse' : 'impact_ground_he', {
-      volume: pr.ammoType === 'HE' ? 0.9 : 0.6,
-      distance: dist * 0.75,
+      volume: pr.isMortarArc ? 1.15 : pr.ammoType === 'HE' ? 0.92 : 0.65,
+      rate: pr.isMortarArc ? 0.82 : 1.0,
+      distance: dist * 0.72,
     });
     this._applySplash(pr, pos);
   }
@@ -2035,8 +2076,10 @@ class DefiladeArmorGame {
   _removeProjectile(idx) {
     const pr = this.projectiles[idx];
     this.scene.remove(pr.mesh);
-    pr.mesh.geometry.dispose();
-    pr.mesh.material.dispose();
+    pr.mesh.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
     this.projectiles.splice(idx, 1);
   }
 
