@@ -1,6 +1,6 @@
 # Armored Assault
 
-[Play in your browser](https://jameswh2023.github.io/tongan-armored-mobile/) · [Controls](#controls) · [Run locally](#run-locally)
+[Play in your browser](https://jameswh2023.github.io/armored-assault/) · [Controls](#controls) · [Run locally](#run-locally)
 
 Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. Command up to five armored vehicles from above, then press **F5** to take the wheel of any selected vehicle. Switch back to the overhead view to coordinate the rest of the platoon.
 

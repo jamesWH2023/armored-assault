@@ -14,7 +14,7 @@ import random
 from mathutils import Vector, Matrix, Euler
 
 HOME = r"C:\Users\Administrator\orca\projects\Home"
-OUT_DIR = os.path.join(HOME, "tongan-armored-mobile", "public", "assets")
+OUT_DIR = os.path.join(HOME, "armored-assault", "public", "assets")
 VEH_DIR = os.path.join(OUT_DIR, "vehicles")
 os.makedirs(VEH_DIR, exist_ok=True)
 
