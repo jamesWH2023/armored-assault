@@ -156,6 +156,7 @@ export class AirstrikeSystem {
     this.sound = sound;
     this.onBombImpact = onBombImpact;
 
+    this.bomberTemplate = null;
     this.strikes = [];
     this.bombs = [];
     this.cooldown = 0;
@@ -165,6 +166,83 @@ export class AirstrikeSystem {
     this.previewGroup = this._buildCorridorMarker(0.75);
     this.previewGroup.visible = false;
     this.scene.add(this.previewGroup);
+  }
+
+  setBomberTemplate(templateScene) {
+    this.bomberTemplate = templateScene;
+  }
+
+  _spawnBomberInstance() {
+    if (!this.bomberTemplate) {
+      return { root: buildBomberMesh(), wingL: null, wingR: null, afterburners: [] };
+    }
+    const root = new THREE.Group();
+    const model = this.bomberTemplate.clone(true);
+    let wingL = null;
+    let wingR = null;
+    model.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+      if (obj.name === 'WingPivot_L') wingL = obj;
+      else if (obj.name === 'WingPivot_R') wingR = obj;
+    });
+    root.add(model);
+
+    // 4x GE F101-GE-102 glowing supersonic Mach-diamond afterburner plumes!
+    // Exact nozzle coordinates from Blender B-1B (X = ±2.54, ±3.66; Y_three = -0.76; Z_three = +9.05)
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xff9a28,
+      transparent: true,
+      opacity: 0.90,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xdcf4ff,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const afterburners = [];
+    for (const nx of [-3.66, -2.54, 2.54, 3.66]) {
+      const abGroup = new THREE.Group();
+      abGroup.position.set(nx, -0.76, 9.05);
+
+      const abOuter = new THREE.Mesh(new THREE.ConeGeometry(0.38, 4.4, 10), flameMat);
+      abOuter.rotation.x = Math.PI * 0.5;
+      abOuter.position.z = 2.15;
+      abGroup.add(abOuter);
+
+      const abInner = new THREE.Mesh(new THREE.ConeGeometry(0.20, 2.7, 8), coreMat);
+      abInner.rotation.x = Math.PI * 0.5;
+      abInner.position.z = 1.30;
+      abGroup.add(abInner);
+
+      root.add(abGroup);
+      afterburners.push(abGroup);
+    }
+
+    // Wingtip navigation lights (attached to swing-wing pivots so they sweep with the wings!)
+    const navRed = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
+    const navGreen = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22ff66 }));
+    if (wingL) {
+      navRed.position.set(-8.85, -0.16, 9.55);
+      wingL.add(navRed);
+    }
+    if (wingR) {
+      navGreen.position.set(8.85, -0.16, 9.55);
+      wingR.add(navGreen);
+    }
+
+    // Tail fin anti-collision white strobe at top of B-1B vertical stabilizer
+    const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    tailStrobe.position.set(0, 6.82, 14.55);
+    root.add(tailStrobe);
+
+    return { root, wingL, wingR, afterburners };
   }
 
   _buildCorridorMarker(opacity = 0.72) {
@@ -233,7 +311,7 @@ export class AirstrikeSystem {
     const startX = tx - dirX * 240;
     const startZ = tz - dirZ * 240;
 
-    const mesh = buildBomberMesh();
+    const { root: mesh, wingL, wingR, afterburners } = this._spawnBomberInstance();
     mesh.position.set(startX, altitude, startZ);
     mesh.rotation.y = yaw;
     this.scene.add(mesh);
@@ -266,6 +344,9 @@ export class AirstrikeSystem {
 
     this.strikes.push({
       mesh,
+      wingL,
+      wingR,
+      afterburners,
       marker,
       x: startX,
       y: altitude,
@@ -348,15 +429,30 @@ export class AirstrikeSystem {
       s.mesh.position.set(s.x, s.y, s.z);
       s.mesh.rotation.set(0, s.yaw, bank, 'YXZ');
 
-      // White twin wingtip condensation contrails!
+      // Iconic B-1B variable-sweep swing wings: smoothly sweep aft into supersonic combat dash!
+      const sweepT = Math.min(1, Math.max(0, (s.traveled - 40) / 180));
+      const sweepAngle = -0.22 + sweepT * 0.34; // Spread on approach -> sharp 65 deg dash over target!
+      if (s.wingL) s.wingL.rotation.y = sweepAngle;
+      if (s.wingR) s.wingR.rotation.y = -sweepAngle;
+
+      // Dynamic flickering Mach-diamond afterburners (throttle boost on bomb run & egress!)
+      const throttle = s.traveled > 160 ? 1.25 : 0.95;
+      for (const ab of s.afterburners) {
+        const flicker = throttle * (0.88 + Math.random() * 0.26);
+        ab.scale.set(1.0, 1.0, flicker);
+      }
+
+      // White twin wingtip condensation contrails aligned with B-1B swept wingtips!
       s.contrailTimer -= dt;
       if (s.contrailTimer <= 0) {
         s.contrailTimer = 0.032;
         const rightX = Math.cos(s.yaw);
         const rightZ = -Math.sin(s.yaw);
+        const tipSpan = 12.2 - sweepT * 1.4;
+        const tipAft = 7.4 + sweepT * 2.1;
         for (const sgn of [-1, 1]) {
           this.vfx.spawnTrailPuff(
-            new THREE.Vector3(s.x + rightX * sgn * 9.2 - s.dirX * 3.0, s.y, s.z + rightZ * sgn * 9.2 - s.dirZ * 3.0),
+            new THREE.Vector3(s.x + rightX * sgn * tipSpan - s.dirX * tipAft, s.y - 0.15, s.z + rightZ * sgn * tipSpan - s.dirZ * tipAft),
             false,
           );
         }

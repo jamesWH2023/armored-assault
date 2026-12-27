@@ -572,7 +572,7 @@ class DefiladeArmorGame {
         gltfLoader.load(url, resolve, undefined, reject);
       });
 
-    const totalTasks = 4 + VEHICLES.length;
+    const totalTasks = 5 + VEHICLES.length;
     let done = 0;
     const bump = (label) => {
       done++;
@@ -607,8 +607,8 @@ class DefiladeArmorGame {
       this.mapCache.set('kyiv', { worldData: kyivData, glbScene: prepMapScene(kyivGltf.scene) });
       this._activateMap(this.selectedMapId);
 
-      await Promise.all(
-        VEHICLES.map(async (v) => {
+      await Promise.all([
+        ...VEHICLES.map(async (v) => {
           const gltf = await loadGlb(v.glb);
           gltf.scene.traverse((obj) => {
             if (obj.isMesh) {
@@ -619,7 +619,17 @@ class DefiladeArmorGame {
           this.vehicleTemplates.set(v.id, gltf.scene);
           bump(`加载 ${v.name}`);
         }),
-      );
+        loadGlb('./assets/vehicles/b1b_lancer.glb').then((gltf) => {
+          gltf.scene.traverse((obj) => {
+            if (obj.isMesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+            }
+          });
+          this.airstrike.setBomberTemplate(gltf.scene);
+          bump('加载 B-1B 枪骑兵轰炸机');
+        }),
+      ]);
 
       this.state = 'garage';
       this.el.startBtn.disabled = false;
@@ -1244,7 +1254,7 @@ class DefiladeArmorGame {
     this._cancelAirstrike();
     this.airstrike.callAirstrike(tx, tz, yaw);
     this._spawnOrderPing(tx, tz, 0xf97316);
-    this._toast('战术轰炸机编队已起飞！正在切入投弹航线（6×500kg 地毯式轰炸）', 'kill');
+    this._toast('B-1B 枪骑兵轰炸机已切入低空突防航线！（6×500kg 地毯式轰炸）', 'kill');
   }
 
   _handleAirstrikeBombImpact(pos) {
