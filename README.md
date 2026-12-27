@@ -6,6 +6,22 @@ Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. 
 
 **Language** — Choose **English** in the briefing room or open the **☰** menu during a match. You can switch between English and Simplified Chinese without restarting. The game remembers your choice when browser storage is available.
 
+## Screenshots
+
+| Briefing room & custom platoon | Wuhan · Tong'an Jiayuan |
+| --- | --- |
+| ![Briefing room and custom platoon builder](screenshots/briefing-room.png) | ![Tong'an Jiayuan tactical command view](screenshots/tongan-overview.png) |
+
+| Kyiv · Irpin Valley crossing | Exposed interior after breach |
+| --- | --- |
+| ![Irpin Valley bridge crossing under fire](screenshots/kyiv-valley.png) | ![Damaged apartment revealing interior slabs and columns with windows removed](screenshots/building-interior-damage.png) |
+
+| Collapsed high-rise foundation & core | Collapsed cottage & depot ruins |
+| --- | --- |
+| ![Destroyed residential building leaving stepped foundation, grade beams, jagged walls and rebar](screenshots/building-ruins-tongan.png) | ![Destroyed cottage leaving brick walls, chimney and fallen charred rafters](screenshots/building-ruins-cottage.png) |
+
+![Destroyed warehouse leaving concrete slab, knee-walls, steel columns and fallen roof girders](screenshots/building-ruins-depot.png)
+
 ## Build your platoon
 
 Use **−** and **+** to choose between one and five vehicles in total. You can take several of the same type. Start with **Clear** to build from scratch or **Reset** to restore one of each. Select a vehicle name to inspect its stats.
