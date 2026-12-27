@@ -1,46 +1,68 @@
-# 装甲突击 · 双地图战术指挥版 (Defilade RTS)
+# Armored Assault
 
-基于 **武汉·同安家园** 与 **乌克兰基辅郊区·伊尔平河谷** 两张 3D 地图、5 辆原创 Blender 装甲载具（含 120mm 自行迫击炮）构建的 **Defilade 风格斜角俯视 RTS 战术装甲对战游戏**，同时支持 **Windows 独立桌面版（键鼠 RTS）** 与 **iPhone Safari / PWA（触控指挥）**，采用 Three.js + Vite + 本地 Draco 解码，零外部 CDN 依赖。
+[Play in your browser](https://jameswh2023.github.io/tongan-armored-mobile/) · [Controls](#controls) · [Run locally](#run-locally)
 
-## 两大战场地图
+Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. Command five armored vehicles from above, then press **F5** to take the wheel of any selected vehicle. Switch back to the overhead view to coordinate the rest of the platoon.
 
-1. **武汉 · 同安家园**：60 栋高层住宅群、后湖大道主干道、黄孝河、梧桐/香樟行道树与桂花庭院植被、可破拆东南门道闸与临街商铺。
-2. **基辅郊区 · 伊尔平河谷**：参考伊尔平/布查地貌构建的伊尔平河湿地河谷、主公路混凝土大桥与北侧军用浮桥双渡口、苏式板楼与东欧斜顶红瓦村镇民宅、工业仓储区、河岸土方隐蔽掩体，以及专属**波列西耶红松 + 白色树皮白桦林**植被生态。
+**Language** — Choose **English** in the briefing room or open the **☰** menu during a match. You can switch between English and Simplified Chinese without restarting. The game remembers your choice when browser storage is available.
 
-## 起伏地形与驾驶
+## Your first match
 
-同安家园以城市缓坡为主，伊尔平河谷的两岸起伏更大。地形由程序生成，未采用实测高程。上坡会降低加速度和最高车速，下坡可提速，松开油门自动制动。按 F5 手动接管后，单位卡显示车速和车头方向的坡度，正值表示车头朝上坡。坡顶会遮挡直射视线，迫击炮仍可越坡曲射。
+Start with **Free practice** to try the controls and test how the vehicles handle. Select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
 
-运行 `node --test scripts/terrain.test.mjs` 可检查地表、车身姿态、坡速和视线遮挡。
+In **Wave defense**, fight successive groups of enemy vehicles. Press **Space** to pause the action while you inspect the terrain and issue orders. Clearing a wave restores some health to surviving vehicles and earns a reinforcement.
 
-## 在线游玩
+## The platoon
 
-- **GitHub Pages（iPhone / 电脑通用）**：`https://jameswh2023.github.io/tongan-armored-mobile/`
-- **Windows 桌面版**：双击桌面快捷方式 `同安家园·装甲突击`，或运行 `npm run desktop`。
+| Key | Vehicle | Role |
+| --- | --- | --- |
+| 1 | Main battle tank | Heavy frontal armor and a 120 mm gun for direct fire |
+| 2 | Tracked infantry fighting vehicle | Close support and tight turns |
+| 3 | 6×6 assault vehicle | Fast flanking moves and three-round bursts |
+| 4 | 8×8 infantry fighting vehicle | Mobile support with a rapid-fire turret |
+| 5 | 120 mm self-propelled mortar | Indirect fire over ridges and buildings |
 
-## 视角与操控（类 Defilade RTS 指挥体验）
+Terrain affects both movement and visibility. Vehicles slow down on climbs, gain speed on descents and lean across slopes. A ridge can block direct fire. In the Irpin Valley, a road bridge and a pontoon bridge provide two routes across the river. The game generates terrain elevations procedurally.
 
-- **俯视斜角战术视角**：
-  - `WASD` / 方向键：平移视角（支持点击/拖动左上角小地图快速跳转）
-  - **鼠标滚轮**：从宏观战场总览平滑缩放至近景街头交火（俯仰角随缩放自动联动）
-  - **鼠标中键拖拽 / `Alt`+左键拖拽 / `Q` `E`**：360° 自由旋转与微调视角倾角
-  - `C` / 双击底部单位卡片：视角瞬间居中聚焦选中单位
-- **编队战术指挥（5 辆装甲车协同作战，含 120mm 自行迫击炮曲射支援）**：
-  - **左键点选 / 拖拽绿框**：单选或框选多辆我方装甲载具（`1`–`5` 快捷键，`5` 为 **120mm 自行迫击炮 SPM**，支持 235m 高仰角越障曲射与 2 发急促射，`Ctrl+A` 全选）
-  - **右键点击地面**：下达编队行军指令（内置 **A\* 网格寻路与路线平滑**，敌我载具均自动绕开高楼建筑群并经由公路/桥梁通行，地面实时显示多段折线路径）；**右键按住并拖拽**：指定抵达后的**正面装甲朝向**（Defilade 设伏角度，正面受击可触发高概率跳弹）
-  - **右键点击敌军**：下达全编队集火指令；**右键点击门楼/路障/商铺掩体**：自动切换 HE 破拆
-  - **`Space`（战术暂停）**：冻结战场时间，同时保持视角自由移动与下达行军/朝向/集火/空袭指令
-  - **`B`（B-1B 枪骑兵轰炸机空袭）**：呼出战术地毯式轰炸走廊，左键点击或按住拖拽指定轰炸航向，召唤 **B-1B 枪骑兵变后掠翼战略轰炸机**（四发加力尾焰 + 动效后掠翼 + 十字垂尾）超低空通场投掷 6 枚 500kg 航弹（含雷达跟踪与多普勒喷气/航弹啸叫音效）
-  - **`X`**：攻击推进（沿途自动接敌），**`H`**：原地设伏，**`G`**：切换 AP/HE 弹种，**`R`**：应急抢修
-  - **`F5`（直接接管模式）**：随时切入选中载具背后第三人称手动驾驶射击，再按 `F5` 返回 RTS 指挥视角
-- **iPhone 触控**：单指拖拽平移视角、双指捏合缩放/旋转、点击地面或敌军直接指挥、底部编队卡片快速切换单位。
+## Controls
 
-## 本地运行
+### Desktop
 
-```bash
-npm install
-npm run dev      # 开发模式 (0.0.0.0:8080)
-npm run build    # 构建生产包 dist/
-npm run preview  # 局域网预览 (0.0.0.0:8080)
-npm run desktop  # Windows 独立无地址栏桌面窗口启动
+| Input | Action |
+| --- | --- |
+| Click or drag a selection box | Select one or more vehicles |
+| **1–5** / **Ctrl+A** | Select a vehicle / select the platoon |
+| Right-click terrain, an enemy or destructible cover | Move, focus fire or demolish cover |
+| Right-drag | Set the final facing direction |
+| **WASD** or arrow keys / mouse wheel | Pan / zoom |
+| Middle-drag or **Alt** + left-drag / **Q** and **E** | Orbit and tilt / rotate |
+| **C** or double-click a unit card | Focus the camera |
+| **Space** | Toggle tactical pause in command view |
+| **X** / **H** | Advance and engage / hold position |
+| **G** / **R** | Switch between AP and HE shells / repair |
+| **B**, then click or drag | Set the target and direction of an airstrike |
+| **F5** | Switch between command view and direct driving |
+
+In direct control, drive with **WASD**, aim with the mouse and left-click to fire. The unit card shows speed and grade. A positive grade means the vehicle faces uphill.
+
+### Touch
+
+Tap a vehicle or its card to select it. In **Orders** mode, tap the ground to move or an enemy to focus fire. Drag with one finger to pan, pinch to zoom and twist with two fingers to rotate the view.
+
+## Run locally
+
+Use Node.js 22 and npm. From the project directory, run the following commands.
+
+```sh
+npm ci
+npm run dev
 ```
+
+Open [localhost:8080](http://localhost:8080/). The game uses Three.js and Vite, with local Draco decoders for the 3D assets.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run build` | Build the production version in `dist/` |
+| `npm run preview` | Serve the production build after stopping the development server |
+| `npm run desktop` | Launch the built game in a dedicated Chrome or Edge window on Windows |
+| `node --test scripts/terrain.test.mjs` | Check terrain geometry, vehicle handling and line of sight |

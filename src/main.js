@@ -1,3 +1,4 @@
+import { initLanguage, isEnglish, t as tr } from './i18n.js';
 import './styles.css';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -11,6 +12,7 @@ import { Minimap } from './minimap.js';
 import { VfxSystem } from './vfx.js';
 import { AirstrikeSystem } from './airstrike.js';
 
+const shortNames = { mbt: 'MBT', afv6x6: '6×6', afv8x8: '8×8', ifv: 'IFV', spm: 'Mortar' };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wrapAngle = (a) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -270,26 +272,8 @@ class DefiladeArmorGame {
       modalGarage: document.getElementById('btn-modal-garage'),
     };
 
-    // Briefing cards: inspect any of the 4 platoon vehicles (all 4 deploy together!)
-    VEHICLES.forEach((v, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `veh-card${v.id === this.previewVehicleId ? ' active' : ''}`;
-      btn.dataset.vid = v.id;
-      btn.innerHTML = `
-        <span class="veh-card-role">编队 ${idx + 1} 号 · ${v.role}</span>
-        <span class="veh-card-name">${v.name}</span>
-        <span class="veh-card-gun">${v.gunLabel}</span>
-      `;
-      btn.addEventListener('click', () => {
-        this.sound.unlock();
-        this.previewVehicleId = v.id;
-        this.el.vehGrid.querySelectorAll('.veh-card').forEach((c) => c.classList.toggle('active', c === btn));
-        this._renderBriefSpecs();
-      });
-      this.el.vehGrid.appendChild(btn);
-    });
-    this._renderBriefSpecs();
+    initLanguage(() => this._refreshLanguage());
+    this._renderVehicleCards();
 
     document.querySelectorAll('.map-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -326,7 +310,7 @@ class DefiladeArmorGame {
 
     this.el.btnQuality.addEventListener('click', () => {
       this.highQuality = !this.highQuality;
-      this.el.btnQuality.textContent = this.highQuality ? '高画质' : '流畅';
+      this.el.btnQuality.textContent = this.highQuality ? tr('高画质') : tr('流畅');
       this.renderer.shadowMap.enabled = this.highQuality;
       this.sun.castShadow = this.highQuality;
       const maxDpr = this.highQuality ? 2 : 1.25;
@@ -355,7 +339,7 @@ class DefiladeArmorGame {
     this.el.cmdDirect.addEventListener('click', () => this._toggleDirectControl());
     this.el.cmdTouchMode.addEventListener('click', () => {
       this.input.touchCommandMode = !this.input.touchCommandMode;
-      this.el.cmdTouchT.textContent = this.input.touchCommandMode ? '指令模式' : '点选模式';
+      this.el.cmdTouchT.textContent = this.input.touchCommandMode ? tr('指令模式') : tr('点选模式');
       this._toast(this.input.touchCommandMode ? '点击地面/敌军直接下达行军与集火指令' : '点击单位切换选中状态');
     });
 
@@ -539,10 +523,56 @@ class DefiladeArmorGame {
     });
   }
 
+  _refreshLanguage() {
+    this._renderVehicleCards();
+    this._renderMapLabels(this.selectedMapId);
+    this.el.toastLayer.replaceChildren();
+    if (!this.el.startBtn.disabled) this.el.startBtn.textContent = tr('部署 5 车编队 · 进入战场');
+    else if (this.loadFailed) this.el.startBtn.textContent = tr('加载失败，请刷新重试');
+    this.el.btnQuality.textContent = tr(this.highQuality ? '高画质' : '流畅');
+    this.el.cmdTouchT.textContent = tr(this.input.touchCommandMode ? '指令模式' : '点选模式');
+    if (this.state !== 'modal') return;
+    this._renderModal(this._modalType);
+    this.el.hudModeLabel.textContent = tr(this.mode === 'wave' ? '波次' : '演练');
+    this.el.btnTacPause.textContent = tr(this.tacticalPaused ? '▶ 恢复' : '⏸ 暂停');
+    this.el.cmdDirectT.textContent = tr(this.directUnit ? '返回指挥' : '接管驾驶');
+    for (const unit of [...this.allies, ...this.enemies]) {
+      if (!unit.cfg.isMortar) continue;
+      const label = this.unitPlates.get(unit.id)?.el.querySelector('.unit-plate-name');
+      if (label) label.textContent = (unit.team === 'ally' ? `[${unit.slot + 1}] ` : '') + tr('迫击炮');
+    }
+    this._buildPlatoonCards();
+    this._syncSelectionVisuals();
+    this._updateHudFrame();
+  }
+
+  _renderVehicleCards() {
+    this.el.vehGrid.replaceChildren();
+    VEHICLES.forEach((v, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `veh-card${v.id === this.previewVehicleId ? ' active' : ''}`;
+      btn.dataset.vid = v.id;
+      btn.innerHTML = `
+        <span class="veh-card-role">${isEnglish ? 'Unit ' + (idx + 1) : '编队 ' + (idx + 1) + ' 号'} · ${tr(v.role)}</span>
+        <span class="veh-card-name">${tr(v.name)}</span>
+        <span class="veh-card-gun">${tr(v.gunLabel)}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.sound.unlock();
+        this.previewVehicleId = v.id;
+        this.el.vehGrid.querySelectorAll('.veh-card').forEach((c) => c.classList.toggle('active', c === btn));
+        this._renderBriefSpecs();
+      });
+      this.el.vehGrid.appendChild(btn);
+    });
+    this._renderBriefSpecs();
+  }
+
   _renderBriefSpecs() {
     const v = getVehicleConfig(this.previewVehicleId);
-    this.el.specTitle.textContent = `${v.name} · 合成排 5 车协同出击`;
-    this.el.specDesc.textContent = v.desc;
+    this.el.specTitle.textContent = (isEnglish ? `${tr(v.name)} · 5-vehicle platoon` : `${v.name} · 合成排 5 车协同出击`);
+    this.el.specDesc.textContent = tr(v.desc);
     const rows = [
       ['火力', v.stats.firepower],
       ['装甲', v.stats.armor],
@@ -553,7 +583,7 @@ class DefiladeArmorGame {
       .map(
         ([k, val]) => `
       <div class="spec-row">
-        <span class="spec-k">${k}</span>
+        <span class="spec-k">${tr(k)}</span>
         <div class="spec-track"><div class="spec-fill" style="width:${val}%"></div></div>
         <span class="spec-v">${val}</span>
       </div>`,
@@ -578,7 +608,7 @@ class DefiladeArmorGame {
       done++;
       const pct = Math.round((done / totalTasks) * 100);
       this.el.loadBarFill.style.width = `${pct}%`;
-      this.el.startBtn.textContent = pct < 100 ? `${label} (${pct}%)` : '部署 5 车编队 · 进入战场';
+      this.el.startBtn.textContent = pct < 100 ? `${tr(label)} (${pct}%)` : tr('部署 5 车编队 · 进入战场');
     };
 
     const prepMapScene = (sceneObj) => {
@@ -617,7 +647,7 @@ class DefiladeArmorGame {
             }
           });
           this.vehicleTemplates.set(v.id, gltf.scene);
-          bump(`加载 ${v.name}`);
+          bump(isEnglish ? `Loading ${tr(v.name)}` : `加载 ${v.name}`);
         }),
         loadGlb('./assets/vehicles/b1b_lancer.glb').then((gltf) => {
           gltf.scene.traverse((obj) => {
@@ -633,12 +663,13 @@ class DefiladeArmorGame {
 
       this.state = 'garage';
       this.el.startBtn.disabled = false;
-      this.el.startBtn.textContent = '部署 5 车编队 · 进入战场';
+      this.el.startBtn.textContent = tr('部署 5 车编队 · 进入战场');
       this.el.loadBarWrap.classList.add('hidden');
       this._buildGarageShowcase();
     } catch (err) {
       console.error('Asset load error:', err);
-      this.el.startBtn.textContent = '加载失败，请刷新重试';
+      this.loadFailed = true;
+      this.el.startBtn.textContent = tr('加载失败，请刷新重试');
     }
   }
 
@@ -682,10 +713,13 @@ class DefiladeArmorGame {
     this.hemi.color.set(sky.hemiSky);
     this.hemi.groundColor.set(sky.hemiGround);
 
-    // Update UI map labels
+    this._renderMapLabels(mapId);
+  }
+
+  _renderMapLabels(mapId) {
     const mapLabel = document.querySelector('.minimap-label');
     if (mapLabel) {
-      mapLabel.textContent = mapId === 'kyiv' ? '基辅郊区 · 伊尔平河谷' : '同安家园 · 战术沙盘';
+      mapLabel.textContent = mapId === 'kyiv' ? tr('基辅郊区 · 伊尔平河谷') : tr('同安家园 · 战术沙盘');
     }
     const kicker = document.querySelector('.garage-kicker');
     if (kicker) {
@@ -695,7 +729,7 @@ class DefiladeArmorGame {
     }
     const titleEl = document.querySelector('.garage-title');
     if (titleEl) {
-      titleEl.textContent = mapId === 'kyiv' ? '基辅郊区 · 装甲突击' : '同安家园 · 装甲突击';
+      titleEl.textContent = mapId === 'kyiv' ? tr('基辅郊区 · 装甲突击') : tr('同安家园 · 装甲突击');
     }
   }
 
@@ -836,7 +870,7 @@ class DefiladeArmorGame {
     const prefix = unit.team === 'ally' ? `[${unit.slot + 1}] ` : '';
     div.innerHTML = `
       <div class="unit-plate-top">
-        <span class="unit-plate-name">${prefix}${shortName}</span>
+        <span class="unit-plate-name">${prefix}${tr(shortName)}</span>
         ${unit.team === 'ally' ? `<span class="unit-plate-tag">${unit.ammoType}</span>` : ''}
       </div>
       <div class="unit-plate-hp"><div class="unit-plate-hp-fill"></div></div>
@@ -937,12 +971,14 @@ class DefiladeArmorGame {
     this.el.hud.classList.remove('hidden');
     this.el.tpBanner.classList.add('hidden');
     this.el.directReticle.classList.add('hidden');
+    this.el.btnTacPause.textContent = tr('⏸ 暂停');
+    this.el.cmdDirectT.textContent = tr('接管驾驶');
     this.el.btnTacPause.classList.remove('active');
     this.el.cmdDirect.classList.remove('active');
     this.el.cmdAirstrike.classList.remove('active');
     this.el.cmdAttackMove.classList.remove('active');
     this.canvas.classList.remove('attack-cursor');
-    this.el.hudModeLabel.textContent = this.mode === 'wave' ? '波次' : '演练';
+    this.el.hudModeLabel.textContent = this.mode === 'wave' ? tr('波次') : tr('演练');
 
     this._buildPlatoonCards();
     this._syncSelectionVisuals();
@@ -951,9 +987,9 @@ class DefiladeArmorGame {
     if (this.mode === 'wave') {
       this._spawnWave(1);
     } else {
-      this.el.hudWave.textContent = '自由';
+      this.el.hudWave.textContent = tr('自由');
       const mapTitle = this.selectedMapId === 'kyiv' ? '基辅郊区 · 伊尔平河谷' : '同安家园';
-      this._toast(`${mapTitle} 自由演练：左键框选编队，右键行军/集火，按 5 指挥迫击炮曲射！`);
+      this._toast(isEnglish ? `${tr(mapTitle)} · Free practice · Select a vehicle to begin. Unit 5 provides mortar support.` : `${mapTitle} 自由演练：左键框选编队，右键行军/集火，按 5 指挥迫击炮曲射！`);
       const freeSpawns = this.world?.data?.freeSpawns || [
         ['afv6x6', 18, 224, -1.05],
         ['afv8x8', -48, 264, -1.05],
@@ -977,9 +1013,9 @@ class DefiladeArmorGame {
           <span class="uc-hotkey">${idx + 1}</span>
           <span class="uc-ammo" data-ammo>${u.ammoType}</span>
         </div>
-        <div class="uc-name">${u.cfg.name}</div>
+        <div class="uc-name">${isEnglish ? shortNames[u.cfg.id] : u.cfg.name}</div>
         <div class="uc-hp-bar"><div class="uc-hp-fill" data-hp></div></div>
-        <div class="uc-status"><span data-st>待命</span><span data-hpt>${u.hp}</span></div>
+        <div class="uc-status"><span data-st>${tr('待命')}</span><span data-hpt>${u.hp}</span></div>
       `;
       let lastTap = 0;
       card.addEventListener('click', (e) => {
@@ -1046,7 +1082,7 @@ class DefiladeArmorGame {
     if (sel.length > 0) {
       const a = sel[0].ammoType;
       this.el.cmdAmmoK.textContent = a;
-      this.el.cmdAmmoT.textContent = a === 'HE' ? '高爆破拆' : '穿甲弹';
+      this.el.cmdAmmoT.textContent = a === 'HE' ? tr('高爆破拆') : tr('穿甲弹');
     }
   }
 
@@ -1179,7 +1215,7 @@ class DefiladeArmorGame {
         u.statusText = '集火目标';
       }
       this._spawnOrderPing(enemy.x, enemy.z, 0xef4444);
-      this._toast(`下达集火指令：敌方 ${enemy.cfg.name}`);
+      this._toast(isEnglish ? `Focus fire on the enemy ${tr(enemy.cfg.name)}` : `下达集火指令：敌方 ${enemy.cfg.name}`);
       return;
     }
 
@@ -1205,7 +1241,7 @@ class DefiladeArmorGame {
       }
       this._syncSelectionVisuals();
       this._spawnOrderPing(dest.x, dest.z, 0xf59e0b);
-      this._toast(`切换 HE 破拆目标：${dest.name}`);
+      this._toast(isEnglish ? `HE selected · Targeting the ${tr(dest.name)}` : `切换 HE 破拆目标：${dest.name}`);
       return;
     }
 
@@ -1273,7 +1309,7 @@ class DefiladeArmorGame {
       return;
     }
     if (!this.airstrike.canCall()) {
-      this._toast(`轰炸机编队正在重新装弹，剩余 ${Math.ceil(this.airstrike.cooldown)} 秒`);
+      this._toast(isEnglish ? `Airstrike ready in ${Math.ceil(this.airstrike.cooldown)}s` : `轰炸机编队正在重新装弹，剩余 ${Math.ceil(this.airstrike.cooldown)} 秒`);
       return;
     }
     if (this.attackMoveArmed) {
@@ -1286,7 +1322,8 @@ class DefiladeArmorGame {
     this.canvas.classList.add('attack-cursor');
     this.el.cmdAirstrike.classList.add('active');
     this.airstrike.showPreview(this.camTargetX, this.camTargetZ, this.camYaw);
-    this._toast('空袭引导就绪：左键点击或按住拖拽指定轰炸走廊方向，右键/ESC 取消');
+    if (!this.isDesktop) this._toast(isEnglish ? 'Tap the target area to confirm the airstrike' : '轻触目标区域确认空袭');
+    else this._toast('空袭引导就绪：左键点击或按住拖拽指定轰炸走廊方向，右键/ESC 取消');
   }
 
   _cancelAirstrike() {
@@ -1372,13 +1409,13 @@ class DefiladeArmorGame {
       u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * 0.42));
     }
     this.repairCooldown = 18.0;
-    this._toast(`工程抢修完成：已恢复 ${injured.length} 辆载具装甲`, 'heal');
+    this._toast(isEnglish ? `Repairs complete · Vehicles repaired: ${injured.length}` : `工程抢修完成：已恢复 ${injured.length} 辆载具装甲`, 'heal');
   }
 
   _callReinforcement() {
     const deadSlot = this.allies.find((u) => u.dead);
     if (!deadSlot) {
-      this._toast('我方 4 车编队满编，无需增援');
+      this._toast('我方 5 车编队满编，无需增援');
       return;
     }
     if (this.mode === 'wave' && this.reinforceCharges <= 0) {
@@ -1395,7 +1432,7 @@ class DefiladeArmorGame {
     this.allies[deadSlot.slot] = fresh;
     this._buildPlatoonCards();
     this._syncSelectionVisuals();
-    this._toast(`增援抵达：${fresh.cfg.name} 已重新加入编队！`, 'heal');
+    this._toast(isEnglish ? `Reinforcements · ${tr(fresh.cfg.name)} back in action` : `增援抵达：${fresh.cfg.name} 已重新加入编队！`, 'heal');
   }
 
   _toggleTacticalPause() {
@@ -1403,7 +1440,7 @@ class DefiladeArmorGame {
     this.tacticalPaused = !this.tacticalPaused;
     this.el.tpBanner.classList.toggle('hidden', !this.tacticalPaused);
     this.el.btnTacPause.classList.toggle('active', this.tacticalPaused);
-    this.el.btnTacPause.textContent = this.tacticalPaused ? '▶ 恢复' : '⏸ 暂停';
+    this.el.btnTacPause.textContent = this.tacticalPaused ? tr('▶ 恢复') : tr('⏸ 暂停');
   }
 
   _toggleDirectControl() {
@@ -1415,7 +1452,7 @@ class DefiladeArmorGame {
       this.directUnit = null;
       this.el.directReticle.classList.add('hidden');
       this.el.cmdDirect.classList.remove('active');
-      this.el.cmdDirectT.textContent = '接管驾驶';
+      this.el.cmdDirectT.textContent = tr('接管驾驶');
       this._toast('已返回 Defilade 战术指挥视角');
       return;
     }
@@ -1429,8 +1466,8 @@ class DefiladeArmorGame {
     this.directUnit.order = null;
     this.el.directReticle.classList.remove('hidden');
     this.el.cmdDirect.classList.add('active');
-    this.el.cmdDirectT.textContent = '返回指挥';
-    this._toast(`F5 直接接管：${target.cfg.name}（WASD 驾驶 · 鼠标转向炮塔 · 左键/空格开火）`);
+    this.el.cmdDirectT.textContent = tr('返回指挥');
+    this._toast(isEnglish ? `Driving ${tr(target.cfg.name)} · WASD to drive · Mouse to aim · Click or Space to fire` : `F5 直接接管：${target.cfg.name}（WASD 驾驶 · 鼠标转向炮塔 · 左键/空格开火）`);
   }
 
   _focusSelectedOrPlatoon() {
@@ -1481,7 +1518,7 @@ class DefiladeArmorGame {
     });
 
     const mapLabel = this.selectedMapId === 'kyiv' ? '伊尔平河谷西岸' : '后湖大道';
-    this._toast(`第 ${waveNum} 波敌军装甲群已向${mapLabel}推进！（共 ${roster.length} 辆）`);
+    this._toast(isEnglish ? `Wave ${waveNum} · ${roster.length} enemy vehicles approaching ${tr(mapLabel)}` : `第 ${waveNum} 波敌军装甲群已向${mapLabel}推进！（共 ${roster.length} 辆）`);
   }
 
   _spawnEnemy(vehicleId, x, z, yaw, passive = false) {
@@ -1663,7 +1700,7 @@ class DefiladeArmorGame {
       const dist = Math.hypot(d.x - this.camTargetX, d.z - this.camTargetZ);
       this.sound.play(d.sound || 'building_hit_collapse', { volume: 1.0, distance: dist * 0.75 });
       this.cameraShake = Math.max(this.cameraShake, dist < 90 ? 0.4 : 0.15);
-      if (byRam) this._toast(`已破拆：${d.name}`);
+      if (byRam) this._toast(isEnglish ? `Destroyed the ${tr(d.name)}` : `已破拆：${d.name}`);
     } else if (impactPos) {
       this.vfx.spawnDebrisBurst(impactPos, 4, d.color, 7, [0.22, 0.55]);
     }
@@ -1730,12 +1767,12 @@ class DefiladeArmorGame {
 
       if (target.team === 'enemy') {
         this.kills++;
-        this._toast(`击毁敌方 ${target.cfg.name}！`, 'kill');
+        this._toast(isEnglish ? `Enemy ${tr(target.cfg.name)} destroyed` : `击毁敌方 ${target.cfg.name}！`, 'kill');
         if (Math.random() < 0.5) {
           this._spawnRepairPickup(target.x + (Math.random() - 0.5) * 4, target.z + (Math.random() - 0.5) * 4);
         }
       } else {
-        this._toast(`警报：我方 ${target.cfg.name} 被击毁！`, 'kill');
+        this._toast(isEnglish ? `Lost our ${tr(target.cfg.name)}` : `警报：我方 ${target.cfg.name} 被击毁！`, 'kill');
         this._syncSelectionVisuals();
         if (this.allies.every((a) => a.dead)) {
           setTimeout(() => {
@@ -1759,7 +1796,7 @@ class DefiladeArmorGame {
   _toast(text, kind = '') {
     const div = document.createElement('div');
     div.className = `toast-msg ${kind}`;
-    div.textContent = text;
+    div.textContent = tr(text);
     this.el.toastLayer.appendChild(div);
     setTimeout(() => div.remove(), 2350);
   }
@@ -1769,19 +1806,23 @@ class DefiladeArmorGame {
     this.state = 'modal';
     this.input.reset();
     this.el.modal.classList.remove('hidden');
+    this._renderModal(type);
+  }
+
+  _renderModal(type) {
     if (type === 'paused') {
       this.el.modalKicker.textContent = 'COMMAND MENU';
-      this.el.modalTitle.textContent = '战术指挥暂停';
-      this.el.modalPrimary.textContent = '继续指挥';
+      this.el.modalTitle.textContent = tr('战术指挥暂停');
+      this.el.modalPrimary.textContent = tr('继续指挥');
     } else {
       this.el.modalKicker.textContent = 'PLATOON LOST';
-      this.el.modalTitle.textContent = '我方编队全员战损';
-      this.el.modalPrimary.textContent = '重新部署编队';
+      this.el.modalTitle.textContent = tr('我方编队全员战损');
+      this.el.modalPrimary.textContent = tr('重新部署编队');
     }
     this.el.modalStats.innerHTML = `
-      <div class="modal-stat-box"><strong>${this.mode === 'wave' ? this.wave : '自由'}</strong><span>当前波次</span></div>
-      <div class="modal-stat-box"><strong>${this.kills}</strong><span>击毁敌军</span></div>
-      <div class="modal-stat-box"><strong>${this.destructCount}</strong><span>破拆掩体</span></div>
+      <div class="modal-stat-box"><strong>${this.mode === 'wave' ? this.wave : tr('自由')}</strong><span>${tr('当前波次')}</span></div>
+      <div class="modal-stat-box"><strong>${this.kills}</strong><span>${tr('击毁敌军')}</span></div>
+      <div class="modal-stat-box"><strong>${this.destructCount}</strong><span>${tr('破拆掩体')}</span></div>
     `;
   }
 
@@ -2114,7 +2155,7 @@ class DefiladeArmorGame {
         if (Math.hypot(k.x - u.x, k.z - u.z) < cfg.radius + 3.5) {
           const heal = Math.round(u.maxHp * 0.4);
           u.hp = Math.min(u.maxHp, u.hp + heal);
-          this._toast(`${u.cfg.name} 拾取维修箱 +${heal} HP`, 'heal');
+          this._toast(isEnglish ? `${tr(u.cfg.name)} collected a repair kit · +${heal} HP` : `${u.cfg.name} 拾取维修箱 +${heal} HP`, 'heal');
           this.scene.remove(k.mesh);
           k.mesh.geometry.dispose();
           k.mesh.material.dispose();
@@ -2233,7 +2274,7 @@ class DefiladeArmorGame {
         for (const a of aliveAllies) {
           a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.25));
         }
-        this._toast(`第 ${this.wave} 波敌军全歼！编队获 25% 抢修与 1 次增援额度`, 'heal');
+        this._toast(isEnglish ? `Wave ${this.wave} cleared · 25% repairs and one reinforcement` : `第 ${this.wave} 波敌军全歼！编队获 25% 抢修与 1 次增援额度`, 'heal');
       } else {
         this.waveClearTimer -= dt;
         if (this.waveClearTimer <= 0) {
@@ -2570,7 +2611,7 @@ class DefiladeArmorGame {
   _updateHudFrame() {
     const aliveAllies = this.allies.filter((u) => !u.dead).length;
     const aliveEnemies = this.enemies.filter((e) => !e.dead).length;
-    this.el.hudWave.textContent = this.mode === 'wave' ? String(this.wave) : '自由';
+    this.el.hudWave.textContent = this.mode === 'wave' ? String(this.wave) : tr('自由');
     this.el.hudAllies.textContent = String(aliveAllies);
     this.el.hudEnemies.textContent = String(aliveEnemies);
     this.el.hudKills.textContent = String(this.kills);
@@ -2589,7 +2630,7 @@ class DefiladeArmorGame {
         hpBar.style.width = `${hpPct}%`;
         hpBar.className = `uc-hp-fill${hpPct <= 28 ? ' danger' : hpPct <= 55 ? ' warn' : ''}`;
       }
-      if (stEl) stEl.textContent = u.dead ? '已战损' : u.statusText;
+      if (stEl) stEl.textContent = tr(u.dead ? '已战损' : u.statusText);
       if (hptEl) hptEl.textContent = `${u.hp}`;
       if (ammoEl) ammoEl.textContent = u.ammoType;
     });
@@ -2600,7 +2641,7 @@ class DefiladeArmorGame {
       this.el.cmdRepairT.textContent = `${Math.ceil(this.repairCooldown)}s`;
     } else {
       this.el.cmdRepair.disabled = false;
-      this.el.cmdRepairT.textContent = '应急抢修';
+      this.el.cmdRepairT.textContent = tr('应急抢修');
     }
 
     if (this.airstrike && !this.airstrike.canCall()) {
@@ -2608,12 +2649,13 @@ class DefiladeArmorGame {
       this.el.cmdAirstrikeT.textContent = `${Math.ceil(this.airstrike.cooldown)}s`;
     } else {
       this.el.cmdAirstrike.disabled = false;
-      this.el.cmdAirstrikeT.textContent = this.airstrikeArmed ? '选定航线' : '轰炸空袭';
+      this.el.cmdAirstrikeT.textContent = this.airstrikeArmed ? tr('选定航线') : tr('轰炸空袭');
     }
 
     const hasDead = this.allies.some((u) => u.dead);
     this.el.btnReinforce.disabled = !hasDead || (this.mode === 'wave' && this.reinforceCharges <= 0);
-    this.el.btnReinforce.textContent = this.mode === 'wave' ? `呼叫增援 (${this.reinforceCharges})` : '重新补员';
+    this.el.btnReinforce.textContent = this.mode === 'wave'
+      ? `${tr('呼叫增援')} (${this.reinforceCharges})` : tr('重新补员');
 
     this.minimap.render({
       allies: this.allies,
