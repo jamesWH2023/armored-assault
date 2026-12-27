@@ -1147,7 +1147,17 @@ class DefiladeArmorGame {
     const enemy = this._pickUnitAtScreen(clientX, clientY, this.enemies);
     if (enemy) {
       for (const u of sel) {
-        u.order = { type: 'attack', target: enemy };
+        const path = this.world.findPath(u.x, u.z, enemy.x, enemy.z, u.cfg.radius + 0.7);
+        u.order = {
+          type: 'attack',
+          target: enemy,
+          path,
+          pathIdx: 0,
+          pathGoalX: enemy.x,
+          pathGoalZ: enemy.z,
+          repathTimer: 0.9,
+          stuckTimer: 0,
+        };
         u.statusText = '集火目标';
       }
       this._spawnOrderPing(enemy.x, enemy.z, 0xef4444);
@@ -1160,7 +1170,19 @@ class DefiladeArmorGame {
     if (dest) {
       for (const u of sel) {
         u.ammoType = 'HE';
-        u.order = { type: 'breach', target: dest, x: dest.x, z: dest.z };
+        const path = this.world.findPath(u.x, u.z, dest.x, dest.z, u.cfg.radius + 0.7);
+        u.order = {
+          type: 'breach',
+          target: dest,
+          x: dest.x,
+          z: dest.z,
+          path,
+          pathIdx: 0,
+          pathGoalX: dest.x,
+          pathGoalZ: dest.z,
+          repathTimer: 1.4,
+          stuckTimer: 0,
+        };
         u.statusText = '高爆破拆';
       }
       this._syncSelectionVisuals();
@@ -1180,10 +1202,13 @@ class DefiladeArmorGame {
     const sel = this._getSelectedAllies();
     if (sel.length === 0) return;
 
+    // Snap clicked destination out of any building footprint cleanly first
+    const baseGoal = this.world.resolveVehiclePosition(tx, tz, 4.2);
+
     // Compute formation center & orientation (line abreast facing target/drag direction!)
     const avgX = sel.reduce((s, u) => s + u.x, 0) / sel.length;
     const avgZ = sel.reduce((s, u) => s + u.z, 0) / sel.length;
-    const moveYaw = facing !== null ? facing : Math.atan2(-(tx - avgX), -(tz - avgZ));
+    const moveYaw = facing !== null ? facing : Math.atan2(-(baseGoal.x - avgX), -(baseGoal.z - avgZ));
     // Right vector perpendicular to forward (-sin, -cos) is (cos, -sin)
     const rightX = Math.cos(moveYaw);
     const rightZ = -Math.sin(moveYaw);
@@ -1191,19 +1216,27 @@ class DefiladeArmorGame {
 
     sel.forEach((u, idx) => {
       const offset = (idx - (sel.length - 1) / 2) * spacing;
-      const gx = tx + rightX * offset;
-      const gz = tz + rightZ * offset;
-      const resolved = this.world.resolveVehiclePosition(gx, gz, u.cfg.radius + 0.5);
+      const gx = baseGoal.x + rightX * offset;
+      const gz = baseGoal.z + rightZ * offset;
+      const resolved = this.world.resolveVehiclePosition(gx, gz, u.cfg.radius + 0.7);
+      const path = this.world.findPath(u.x, u.z, resolved.x, resolved.z, u.cfg.radius + 0.7);
+      const endPt = path[path.length - 1] || resolved;
       u.order = {
         type: isAttackMove ? 'attackMove' : 'move',
-        x: resolved.x,
-        z: resolved.z,
+        x: endPt.x,
+        z: endPt.z,
         facing: facing !== null ? facing : moveYaw,
+        path,
+        pathIdx: 0,
+        pathGoalX: endPt.x,
+        pathGoalZ: endPt.z,
+        repathTimer: 1.5,
+        stuckTimer: 0,
       };
       u.statusText = isAttackMove ? '攻击推进' : facing !== null ? '机动设伏' : '机动行军';
     });
 
-    this._spawnOrderPing(tx, tz, isAttackMove ? 0xf59e0b : 0x4ade80);
+    this._spawnOrderPing(baseGoal.x, baseGoal.z, isAttackMove ? 0xf59e0b : 0x4ade80);
   }
 
   _armAttackMove() {
@@ -1756,18 +1789,18 @@ class DefiladeArmorGame {
     return best;
   }
 
-  _steerAndMoveUnit(unit, goalX, goalZ, desiredFacing, dt, speedScale = 1.0) {
+  _steerAndMoveUnit(unit, goalX, goalZ, desiredFacing, dt, speedScale = 1.0, arriveDist = 3.2) {
     const cfg = unit.cfg;
     const dx = goalX - unit.x;
     const dz = goalZ - unit.z;
     const dist = Math.hypot(dx, dz);
 
-    if (dist > 3.2) {
+    if (dist > arriveDist) {
       const targetYaw = Math.atan2(-dx, -dz);
       const diff = wrapAngle(targetYaw - unit.yaw);
       unit.yaw = wrapAngle(unit.yaw + clamp(diff, -cfg.turnRate * dt, cfg.turnRate * dt));
-      const desiredSpd = Math.abs(diff) < 0.7 ? cfg.maxSpeed * speedScale : cfg.maxSpeed * 0.25;
-      unit.speed += (desiredSpd - unit.speed) * Math.min(1, dt * 4.5);
+      const desiredSpd = Math.abs(diff) < 0.72 ? cfg.maxSpeed * speedScale : cfg.maxSpeed * 0.28;
+      unit.speed += (desiredSpd - unit.speed) * Math.min(1, dt * 4.8);
       const nx = unit.x - Math.sin(unit.yaw) * unit.speed * dt;
       const nz = unit.z - Math.cos(unit.yaw) * unit.speed * dt;
       const res = this.world.resolveVehiclePosition(nx, nz, cfg.radius);
@@ -1777,8 +1810,8 @@ class DefiladeArmorGame {
     }
 
     // Arrived at waypoint: smoothly align frontal armor to Defilade facing direction!
-    unit.speed *= Math.max(0, 1 - dt * 8);
     if (desiredFacing !== null && desiredFacing !== undefined) {
+      unit.speed *= Math.max(0, 1 - dt * 8);
       const fDiff = wrapAngle(desiredFacing - unit.yaw);
       if (Math.abs(fDiff) > 0.05) {
         unit.yaw = wrapAngle(unit.yaw + clamp(fDiff, -cfg.turnRate * dt, cfg.turnRate * dt));
@@ -1786,6 +1819,83 @@ class DefiladeArmorGame {
       }
     }
     return { arrived: true, hitWall: false };
+  }
+
+  /**
+   * Follow a multi-waypoint A* obstacle-avoidance path cleanly around buildings & across bridges,
+   * with smooth lookahead cornering and automatic stuck-recovery replanning.
+   */
+  _followPath(unit, goalX, goalZ, desiredFacing, dt, speedScale, state, dynamicGoal = false) {
+    const pad = unit.cfg.radius + 0.7;
+    state.repathTimer = (state.repathTimer || 0) - dt;
+    state.stuckTimer = state.stuckTimer || 0;
+
+    const goalShift =
+      state.pathGoalX !== undefined ? Math.hypot(goalX - state.pathGoalX, goalZ - state.pathGoalZ) : 999;
+
+    const needRepath =
+      !state.path ||
+      state.path.length === 0 ||
+      state.stuckTimer > 0.45 ||
+      (dynamicGoal && goalShift > 10 && state.repathTimer <= 0);
+
+    if (needRepath) {
+      state.path = this.world.findPath(unit.x, unit.z, goalX, goalZ, pad);
+      state.pathIdx = 0;
+      state.pathGoalX = goalX;
+      state.pathGoalZ = goalZ;
+      state.repathTimer = dynamicGoal ? 1.1 : 2.0;
+      state.stuckTimer = 0;
+    }
+
+    const path = state.path;
+    let idx = state.pathIdx || 0;
+    if (idx >= path.length) idx = path.length - 1;
+
+    // Smooth lookahead corner advancement so vehicles glide around building corners without stopping!
+    while (idx < path.length - 1) {
+      const curWp = path[idx];
+      const nextWp = path[idx + 1];
+      const distCur = Math.hypot(curWp.x - unit.x, curWp.z - unit.z);
+      if (distCur < 6.2) {
+        idx++;
+        continue;
+      }
+      if (distCur < 12.0 && this.world.isSegmentClear(unit.x, unit.z, nextWp.x, nextWp.z, pad)) {
+        idx++;
+        continue;
+      }
+      break;
+    }
+    state.pathIdx = idx;
+
+    const isFinal = idx === path.length - 1;
+    const wp = path[idx];
+    const prevX = unit.x;
+    const prevZ = unit.z;
+    const mv = this._steerAndMoveUnit(
+      unit,
+      wp.x,
+      wp.z,
+      isFinal ? desiredFacing : null,
+      dt,
+      speedScale,
+      isFinal ? 3.2 : 5.5,
+    );
+
+    if (!mv.arrived) {
+      const moved = Math.hypot(unit.x - prevX, unit.z - prevZ);
+      if (mv.hitWall || (moved < unit.cfg.maxSpeed * 0.1 * dt && Math.abs(unit.speed) > 1.5)) {
+        state.stuckTimer += dt;
+      } else {
+        state.stuckTimer = Math.max(0, state.stuckTimer - dt * 1.5);
+      }
+    } else if (!isFinal) {
+      state.pathIdx = idx + 1;
+      return { arrived: false, hitWall: false };
+    }
+
+    return mv;
   }
 
   _updateAllies(dt) {
@@ -1843,8 +1953,8 @@ class DefiladeArmorGame {
             const engageMax = cfg.isMortar ? (cfg.indirectRange || 235) : 138;
             const hasLOS = cfg.isMortar ? d < engageMax : (d < engageMax && this.world.hasLineOfSight(u.x, u.z, combatTarget.x, combatTarget.z));
             if (!hasLOS || d > (cfg.isMortar ? 215 : 115)) {
-              this._steerAndMoveUnit(u, combatTarget.x, combatTarget.z, null, dt, 0.9);
-              u.statusText = cfg.isMortar ? '机动占领阵地' : '追击集火';
+              this._followPath(u, combatTarget.x, combatTarget.z, null, dt, 0.9, u.order, true);
+              u.statusText = cfg.isMortar ? '机动占领阵地' : '绕障追击';
             } else {
               // Face frontal armor toward enemy!
               const faceYaw = Math.atan2(-(combatTarget.x - u.x), -(combatTarget.z - u.z));
@@ -1859,8 +1969,9 @@ class DefiladeArmorGame {
           if (u.order.target && !u.order.target.destroyed) {
             breachTarget = u.order.target;
             const d = Math.hypot(breachTarget.x - u.x, breachTarget.z - u.z);
-            if (d > 68) {
-              this._steerAndMoveUnit(u, breachTarget.x, breachTarget.z, null, dt, 0.92);
+            const hasLOS = d < 72 && this.world.hasLineOfSight(u.x, u.z, breachTarget.x, breachTarget.z);
+            if (!hasLOS || d > 68) {
+              this._followPath(u, breachTarget.x, breachTarget.z, null, dt, 0.92, u.order, false);
             } else {
               const faceYaw = Math.atan2(-(breachTarget.x - u.x), -(breachTarget.z - u.z));
               this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
@@ -1878,7 +1989,7 @@ class DefiladeArmorGame {
             this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
             u.statusText = '接敌交火';
           } else {
-            const mv = this._steerAndMoveUnit(u, u.order.x, u.order.z, u.order.facing, dt, 0.95);
+            const mv = this._followPath(u, u.order.x, u.order.z, u.order.facing, dt, 0.95, u.order, false);
             if (mv.arrived) {
               u.order = null;
               u.statusText = '阵地设伏';
@@ -1999,10 +2110,12 @@ class DefiladeArmorGame {
         const dist = Math.hypot(dx, dz);
         if (dist > 0.01 && dist < minD) {
           const push = (minD - dist) * 0.45;
-          a.x += (dx / dist) * push;
-          a.z += (dz / dist) * push;
-          b.x -= (dx / dist) * push;
-          b.z -= (dz / dist) * push;
+          const ra = this.world.resolveVehiclePosition(a.x + (dx / dist) * push, a.z + (dz / dist) * push, a.cfg.radius);
+          const rb = this.world.resolveVehiclePosition(b.x - (dx / dist) * push, b.z - (dz / dist) * push, b.cfg.radius);
+          a.x = ra.x;
+          a.z = ra.z;
+          b.x = rb.x;
+          b.z = rb.z;
         }
       }
     }
@@ -2039,30 +2152,8 @@ class DefiladeArmorGame {
         const engageMax = e.cfg.isMortar ? (e.cfg.indirectRange || 235) : 145;
         const hasLOS = e.cfg.isMortar ? bestDist < engageMax : (bestDist < engageMax && this.world.hasLineOfSight(e.x, e.z, targetAlly.x, targetAlly.z));
         if (!e.passive) {
-          let gx = targetAlly.x;
-          let gz = targetAlly.z;
-          if (!hasLOS) {
-            const wp = this.world.waypoints[e.wpIndex];
-            gx = wp.x;
-            gz = wp.z;
-            if (Math.hypot(gx - e.x, gz - e.z) < 16) {
-              let bestWp = (e.wpIndex + 1) % this.world.waypoints.length;
-              let bestScore = 1e9;
-              this.world.waypoints.forEach((w, idx) => {
-                if (idx === e.wpIndex) return;
-                const dE = Math.hypot(w.x - e.x, w.z - e.z);
-                const dA = Math.hypot(w.x - targetAlly.x, w.z - targetAlly.z);
-                if (dE < 155 && dA < bestScore) {
-                  bestScore = dA;
-                  bestWp = idx;
-                }
-              });
-              e.wpIndex = bestWp;
-            }
-            const mv = this._steerAndMoveUnit(e, gx, gz, null, dt, 0.56);
-            if (mv.hitWall) e.wpIndex = (e.wpIndex + 1) % this.world.waypoints.length;
-          } else if (bestDist > (e.cfg.isMortar ? 185 : 85)) {
-            this._steerAndMoveUnit(e, targetAlly.x, targetAlly.z, null, dt, 0.52);
+          if (!hasLOS || bestDist > (e.cfg.isMortar ? 185 : 85)) {
+            this._followPath(e, targetAlly.x, targetAlly.z, null, dt, hasLOS ? 0.52 : 0.60, e, true);
           } else {
             // Stop & face frontal armor toward player unit!
             const faceYaw = Math.atan2(-(targetAlly.x - e.x), -(targetAlly.z - e.z));
@@ -2343,25 +2434,49 @@ class DefiladeArmorGame {
 
     for (const u of sel) {
       if (!u.order) continue;
-      let tx, tz, color;
+      let color = 0x4ade80;
+      const pts = [new THREE.Vector3(u.x, 0.48, u.z)];
+
       if (u.order.type === 'attack' && u.order.target && !u.order.target.dead) {
-        tx = u.order.target.x;
-        tz = u.order.target.z;
         color = 0xef4444;
+        if (u.order.path && u.order.path.length > 0) {
+          for (let k = u.order.pathIdx || 0; k < u.order.path.length; k++) {
+            pts.push(new THREE.Vector3(u.order.path[k].x, 0.48, u.order.path[k].z));
+          }
+        }
+        pts.push(new THREE.Vector3(u.order.target.x, 0.48, u.order.target.z));
       } else if (u.order.type === 'breach' && u.order.target && !u.order.target.destroyed) {
-        tx = u.order.target.x;
-        tz = u.order.target.z;
         color = 0xf59e0b;
+        if (u.order.path && u.order.path.length > 0) {
+          for (let k = u.order.pathIdx || 0; k < u.order.path.length; k++) {
+            pts.push(new THREE.Vector3(u.order.path[k].x, 0.48, u.order.path[k].z));
+          }
+        } else {
+          pts.push(new THREE.Vector3(u.order.target.x, 0.48, u.order.target.z));
+        }
       } else if (u.order.x !== undefined) {
-        tx = u.order.x;
-        tz = u.order.z;
         color = u.order.type === 'attackMove' ? 0xf59e0b : 0x4ade80;
+        if (u.order.path && u.order.path.length > 0) {
+          for (let k = u.order.pathIdx || 0; k < u.order.path.length; k++) {
+            pts.push(new THREE.Vector3(u.order.path[k].x, 0.48, u.order.path[k].z));
+          }
+        } else {
+          pts.push(new THREE.Vector3(u.order.x, 0.48, u.order.z));
+        }
       } else continue;
 
-      const pts = [new THREE.Vector3(u.x, 0.45, u.z), new THREE.Vector3(tx, 0.45, tz)];
+      if (pts.length < 2) continue;
       const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.78 });
+      const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 });
       this.orderLinesGroup.add(new THREE.Line(lineGeo, lineMat));
+
+      // Subtle turn-node / destination beacon ring on the ground for visual clarity
+      const endPt = pts[pts.length - 1];
+      const dotGeo = new THREE.RingGeometry(0.9, 1.5, 16).rotateX(-Math.PI / 2);
+      const dotMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
+      const dot = new THREE.Mesh(dotGeo, dotMat);
+      dot.position.set(endPt.x, 0.34, endPt.z);
+      this.orderLinesGroup.add(dot);
     }
 
     // 3. Spin repair pickups
