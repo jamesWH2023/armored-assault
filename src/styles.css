@@ -421,7 +421,7 @@ html, body {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   pointer-events: auto;
-  max-width: min(680px, 66vw);
+  max-width: min(760px, 70vw);
 }
 
 .platoon-header {
@@ -454,8 +454,8 @@ html, body {
 
 .platoon-cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(112px, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(5, minmax(98px, 1fr));
+  gap: 6px;
 }
 
 .unit-card {
@@ -673,6 +673,10 @@ body.platform-mobile .mobile-only {
   gap: 8px;
 }
 
+.veh-grid .veh-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .veh-card {
   display: flex;
   flex-direction: column;
@@ -802,8 +806,8 @@ body.platform-mobile .mobile-only {
 @media (max-width: 960px), (max-height: 460px) {
   .minimap-wrap { width: 102px; height: 102px; }
   .rts-hint-strip { display: none; }
-  .platoon-dock { padding: 6px 7px; max-width: 60vw; }
-  .platoon-cards { grid-template-columns: repeat(4, minmax(68px, 1fr)); gap: 4px; }
+  .platoon-dock { padding: 6px 7px; max-width: 64vw; }
+  .platoon-cards { grid-template-columns: repeat(5, minmax(56px, 1fr)); gap: 4px; }
   .unit-card { padding: 5px 6px; gap: 2px; }
   .uc-name { font-size: 10px; }
   .uc-status { font-size: 9px; }

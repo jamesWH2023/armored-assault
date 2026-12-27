@@ -147,6 +147,11 @@ def apply_camo_vertex_colors(obj, camo_mode):
         c1 = (0.20, 0.25, 0.29, 1.0)
         c2 = (0.31, 0.35, 0.38, 1.0)
         c3 = (0.09, 0.11, 0.13, 1.0)
+    elif camo_mode == 'desert_artillery':
+        # Artillery field olive-khaki / warm sand-tan / charcoal 3-tone
+        c1 = (0.36, 0.32, 0.20, 1.0)
+        c2 = (0.22, 0.25, 0.14, 1.0)
+        c3 = (0.11, 0.12, 0.09, 1.0)
     else:
         c1 = (0.18, 0.24, 0.12, 1.0)
         c2 = (0.13, 0.18, 0.09, 1.0)
@@ -725,8 +730,52 @@ def export_8x8_and_ifv():
     )
 
 
+def export_spm():
+    print("\n=== EXPORTING 120MM SELF-PROPELLED MORTAR (SPM) ===")
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(HOME, "self-propelled-mortar", "self_propelled_mortar.blend"))
+    # Reset preview gun elevation to 0 deg so Three.js drives live high-angle mortar elevation cleanly!
+    gun_p = bpy.data.objects.get('GunPivot')
+    tur_p = bpy.data.objects.get('TurretPivot')
+    muz_p = bpy.data.objects.get('MuzzleTip')
+    if gun_p:
+        gun_p.rotation_euler = (0.0, 0.0, 0.0)
+    if tur_p:
+        tur_p.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+    h_objs, t_objs, g_objs = [], [], []
+    for o in bpy.data.objects:
+        if o.type != 'MESH' or o.name == 'Ground':
+            continue
+        p = o.parent.name if o.parent else ''
+        if p == 'GunPivot':
+            g_objs.append(o)
+        elif p == 'TurretPivot':
+            t_objs.append(o)
+        else:
+            h_objs.append(o)
+
+    normalize_and_export_vehicle(
+        "spm.glb",
+        h_objs, t_objs, g_objs,
+        turret_pivot_b=tur_p.matrix_world.translation.copy(),
+        gun_pivot_b=gun_p.matrix_world.translation.copy(),
+        muzzle_b=muz_p.matrix_world.translation.copy(),
+        base_origin_b=(0, 0, 0),
+        base_rot_z_deg=0.0,
+        decimate_hull=1.0,
+        decimate_turret=1.0,
+        camo_mode='desert_artillery',
+    )
+
+
 if __name__ == '__main__':
-    export_map()
-    export_mbt_and_6x6_from_map()
-    export_8x8_and_ifv()
+    import sys
+    if '--only-spm' in sys.argv:
+        export_spm()
+    else:
+        export_map()
+        export_mbt_and_6x6_from_map()
+        export_8x8_and_ifv()
+        export_spm()
     print("\nALL EXPORTS COMPLETED SUCCESSFULLY.")

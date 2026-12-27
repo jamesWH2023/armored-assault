@@ -293,6 +293,7 @@ export class RtsInputController {
         else if (code === 'Digit2') this.cb.onSelectUnitIndex?.(1, e.shiftKey);
         else if (code === 'Digit3') this.cb.onSelectUnitIndex?.(2, e.shiftKey);
         else if (code === 'Digit4') this.cb.onSelectUnitIndex?.(3, e.shiftKey);
+        else if (code === 'Digit5') this.cb.onSelectUnitIndex?.(4, e.shiftKey);
         else if (code === 'KeyA' && !this.keys.has('KeyW') && !this.keys.has('KeyS') && !this.keys.has('KeyD') && e.shiftKey) {
           this.cb.onArmAttackMove?.();
         } else if (code === 'KeyX') {

@@ -463,7 +463,7 @@ class DefiladeArmorGame {
 
   _renderBriefSpecs() {
     const v = getVehicleConfig(this.previewVehicleId);
-    this.el.specTitle.textContent = `${v.name} · 合成排 4 车协同出击`;
+    this.el.specTitle.textContent = `${v.name} · 合成排 5 车协同出击`;
     this.el.specDesc.textContent = v.desc;
     const rows = [
       ['火力', v.stats.firepower],
@@ -539,7 +539,7 @@ class DefiladeArmorGame {
 
       this.state = 'garage';
       this.el.startBtn.disabled = false;
-      this.el.startBtn.textContent = '部署 4 车编队 · 进入同安家园战场';
+      this.el.startBtn.textContent = '部署 5 车编队 · 进入同安家园战场';
       this.el.loadBarWrap.classList.add('hidden');
       this._buildGarageShowcase();
     } catch (err) {
@@ -604,17 +604,21 @@ class DefiladeArmorGame {
 
   _buildGarageShowcase() {
     this._clearGarageShowcase();
-    // Stage all 4 platoon vehicles in tactical wedge formation on 后湖大道
+    // Stage all 5 platoon vehicles (incl. 120mm Self-Propelled Mortar) on 后湖大道
     const spots = [
-      [118, 169, 2.08],
-      [129, 177, 2.08],
-      [108, 160, 2.08],
-      [120, 184, 2.08],
+      [112, 169, 2.08],
+      [123, 177, 2.08],
+      [121, 159, 2.08],
+      [133, 169, 2.08],
+      [139, 158, 2.08],
     ];
     VEHICLES.forEach((v, i) => {
       const rig = this._cloneVehicleRig(v.id, 'ally');
       rig.root.position.set(spots[i][0], 0.14, spots[i][1]);
       rig.root.rotation.y = spots[i][2];
+      if (v.isMortar && rig.gunPivot) {
+        rig.gunPivot.rotation.x = 0.62; // Classic elevated mortar barrel showcase pose!
+      }
       this.scene.add(rig.root);
       this.garageShowcase.push(rig);
     });
@@ -668,7 +672,12 @@ class DefiladeArmorGame {
   _createUnitPlate(unit) {
     const div = document.createElement('div');
     div.className = `unit-plate ${unit.team}`;
-    const shortName = unit.cfg.id === 'mbt' ? 'MBT' : unit.cfg.id === 'afv6x6' ? '6×6' : unit.cfg.id === 'afv8x8' ? '8×8' : 'IFV';
+    const shortName =
+      unit.cfg.id === 'mbt' ? 'MBT'
+        : unit.cfg.id === 'afv6x6' ? '6×6'
+          : unit.cfg.id === 'afv8x8' ? '8×8'
+            : unit.cfg.id === 'spm' ? '迫击炮'
+              : 'IFV';
     const prefix = unit.team === 'ally' ? `[${unit.slot + 1}] ` : '';
     div.innerHTML = `
       <div class="unit-plate-top">
@@ -712,18 +721,22 @@ class DefiladeArmorGame {
       speed: 0,
       turretLocalYaw: 0,
       turretWorldYaw: yaw,
+      gunPitch: cfg.isMortar ? 0.48 : 0,
       recoil: 0,
       hp: cfg.maxHp,
       maxHp: cfg.maxHp,
-      ammoType: vehicleId === 'mbt' ? 'HE' : 'AP',
+      ammoType: vehicleId === 'mbt' || cfg.isMortar ? 'HE' : 'AP',
       reloadTimer: 0,
       burstRemaining: 0,
       burstTimer: 0,
       selected: true,
       order: null, // { type: 'move'|'attackMove'|'attack'|'breach', x, z, facing, target }
       dead: false,
-      statusText: '待命设伏',
+      statusText: cfg.isMortar ? '曲射待命' : '待命设伏',
     };
+    if (cfg.isMortar && rig.gunPivot) {
+      rig.gunPivot.rotation.x = unit.gunPitch;
+    }
     this._createUnitPlate(unit);
     return unit;
   }
@@ -733,18 +746,19 @@ class DefiladeArmorGame {
     this.world.resetDestructibles();
     this.input.reset();
 
-    // Deploy all 4 armored vehicles in a tactical wedge on 后湖大道 outside SE Entrance
+    // Deploy all 5 combined-arms armored vehicles (with 120mm SPM in rear fire-support position!)
     const startFormation = [
-      ['mbt', 112, 169, 2.08],
-      ['ifv', 124, 177, 2.08],
-      ['afv6x6', 121, 159, 2.08],
-      ['afv8x8', 135, 169, 2.08],
+      ['mbt', 110, 170, 2.08],
+      ['ifv', 120, 179, 2.08],
+      ['afv6x6', 118, 160, 2.08],
+      ['afv8x8', 130, 171, 2.08],
+      ['spm', 133, 156, 2.08],
     ];
     this.allies = startFormation.map(([vid, x, z, yaw], slot) => this._spawnAllyUnit(vid, slot, x, z, yaw));
 
-    // Position Defilade oblique RTS camera overlooking the platoon & 后湖大道
-    this.camTargetX = 94;
-    this.camTargetZ = 182;
+    // Position Defilade oblique RTS camera overlooking all 5 vehicles & 后湖大道
+    this.camTargetX = 102;
+    this.camTargetZ = 178;
     this.camYaw = 0.56;
     this.camZoom = this.isDesktop ? 82 : 96;
     this.camPitchOffset = 0;
@@ -1136,8 +1150,8 @@ class DefiladeArmorGame {
       waveNum === 1
         ? ['afv6x6', 'afv8x8', 'afv6x6', 'ifv']
         : waveNum === 2
-          ? ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'ifv']
-          : ['mbt', 'mbt', 'ifv', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['mbt'] : [])];
+          ? ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm']
+          : ['mbt', 'mbt', 'ifv', 'spm', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['spm'] : [])];
 
     const candidates = [
       [-18, 248],
@@ -1192,10 +1206,11 @@ class DefiladeArmorGame {
       speed: 0,
       turretLocalYaw: 0,
       turretWorldYaw: yaw,
+      gunPitch: cfg.isMortar ? 0.55 : 0,
       recoil: 0,
       hp: maxHp,
       maxHp,
-      ammoType: 'AP',
+      ammoType: cfg.isMortar ? 'HE' : 'AP',
       reloadTimer: 1.5 + Math.random() * 1.8,
       burstRemaining: 0,
       burstTimer: 0,
@@ -1216,11 +1231,16 @@ class DefiladeArmorGame {
     if (shooter.rig.muzzleTip) {
       shooter.rig.muzzleTip.getWorldPosition(muzzleWorld);
     } else {
-      muzzleWorld.set(shooter.x, 2.2, shooter.z);
+      muzzleWorld.set(shooter.x, 2.5, shooter.z);
     }
 
     const aim = targetPos.clone();
-    if (shooter.team === 'enemy') {
+    if (cfg.isMortar) {
+      // Artillery dispersion circle (~3.2 m for allies, ~5.5 m for enemies)
+      const disp = shooter.team === 'ally' ? 3.2 : 5.5;
+      aim.x += (Math.random() - 0.5) * disp;
+      aim.z += (Math.random() - 0.5) * disp;
+    } else if (shooter.team === 'enemy') {
       aim.x += (Math.random() - 0.5) * 3.4;
       aim.z += (Math.random() - 0.5) * 3.4;
     } else {
@@ -1228,40 +1248,69 @@ class DefiladeArmorGame {
       aim.z += (Math.random() - 0.5) * 1.1;
     }
 
-    const dir = aim.sub(muzzleWorld).normalize();
-    dir.y = clamp(dir.y, -0.22, 0.28);
-    dir.normalize();
+    let vel;
+    let gravity;
+    let life = 2.8;
+    const isMortarArc = Boolean(cfg.isMortar);
 
-    const speed = ammoType === 'HE' ? cfg.shellSpeedHE : cfg.shellSpeedAP;
+    if (isMortarArc) {
+      // True high-angle parabolic indirect mortar trajectory (clears Tong'an Jiayuan buildings!)
+      const dx = aim.x - muzzleWorld.x;
+      const dz = aim.z - muzzleWorld.z;
+      const horizDist = Math.max(12, Math.hypot(dx, dz));
+      gravity = -24.0;
+      const flightTime = clamp(1.35 + horizDist / 50, 1.35, 3.85);
+      const vx = dx / flightTime;
+      const vz = dz / flightTime;
+      const vy = (aim.y - muzzleWorld.y - 0.5 * gravity * flightTime * flightTime) / flightTime;
+      vel = new THREE.Vector3(vx, vy, vz);
+      life = flightTime + 0.9;
+      // Visual barrage impact warning ring on the ground!
+      this._spawnOrderPing(aim.x, aim.z, shooter.team === 'ally' ? 0xf59e0b : 0xef4444);
+    } else {
+      const dir = aim.clone().sub(muzzleWorld).normalize();
+      dir.y = clamp(dir.y, -0.22, 0.28);
+      dir.normalize();
+      const speed = ammoType === 'HE' ? cfg.shellSpeedHE : cfg.shellSpeedAP;
+      vel = dir.multiplyScalar(speed);
+      gravity = ammoType === 'HE' ? -7.0 : -1.8;
+    }
+
     const dmg = ammoType === 'HE' ? cfg.damageHE : cfg.damageAP;
-    const isHeavy = cfg.id === 'mbt';
+    const isHeavy = cfg.id === 'mbt' || isMortarArc;
+    const launchDir = vel.clone().normalize();
 
-    const boltGeo = new THREE.BoxGeometry(isHeavy ? 0.28 : 0.16, isHeavy ? 0.28 : 0.16, isHeavy ? 3.5 : 2.2);
+    const boltGeo = new THREE.BoxGeometry(
+      isMortarArc ? 0.36 : isHeavy ? 0.28 : 0.16,
+      isMortarArc ? 0.36 : isHeavy ? 0.28 : 0.16,
+      isMortarArc ? 2.4 : isHeavy ? 3.5 : 2.2,
+    );
     const boltMat = new THREE.MeshBasicMaterial({
-      color: ammoType === 'HE' ? 0xff7b00 : shooter.team === 'ally' ? 0xfef08a : 0xff4d4d,
+      color: isMortarArc ? 0xff9f1c : ammoType === 'HE' ? 0xff7b00 : shooter.team === 'ally' ? 0xfef08a : 0xff4d4d,
     });
     const mesh = new THREE.Mesh(boltGeo, boltMat);
     mesh.position.copy(muzzleWorld);
-    mesh.lookAt(muzzleWorld.clone().add(dir));
+    mesh.lookAt(muzzleWorld.clone().add(launchDir));
     this.scene.add(mesh);
 
     this.projectiles.push({
       mesh,
       pos: muzzleWorld.clone(),
-      vel: dir.clone().multiplyScalar(speed),
+      vel,
       team: shooter.team,
       shooter,
-      ammoType,
-      damage: shooter.team === 'ally' ? dmg : Math.round(dmg * 0.48),
-      splashRadius: ammoType === 'HE' ? cfg.splashRadius : 2.2,
-      life: 2.8,
-      gravity: ammoType === 'HE' ? -7.0 : -1.8,
+      ammoType: isMortarArc ? 'HE' : ammoType,
+      isMortarArc,
+      damage: shooter.team === 'ally' ? dmg : Math.round(dmg * 0.45),
+      splashRadius: ammoType === 'HE' || isMortarArc ? cfg.splashRadius : 2.2,
+      life,
+      gravity,
     });
 
     shooter.recoil = cfg.recoilDist;
-    this.vfx.spawnMuzzleFlash(muzzleWorld, dir, isHeavy);
+    this.vfx.spawnMuzzleFlash(muzzleWorld, launchDir, isHeavy);
     const distToCam = Math.hypot(shooter.x - this.camTargetX, shooter.z - this.camTargetZ);
-    this.sound.play(cfg.soundKey, { volume: shooter.team === 'ally' ? 0.95 : 0.78, distance: distToCam * 0.75 });
+    this.sound.play(cfg.soundKey, { volume: shooter.team === 'ally' ? 0.95 : 0.78, rate: isMortarArc ? 0.84 : 1.0, distance: distToCam * 0.75 });
   }
 
   _damageDestructible(d, amount, impactPos, byRam = false) {
@@ -1421,12 +1470,14 @@ class DefiladeArmorGame {
   _findBestEnemyFor(unit, maxRange = 148) {
     let best = null;
     let bestScore = 1e9;
+    const range = unit.cfg.isMortar ? (unit.cfg.indirectRange || 235) : maxRange;
     const foes = unit.team === 'ally' ? this.enemies : this.allies;
     for (const f of foes) {
       if (f.dead) continue;
       const d = Math.hypot(f.x - unit.x, f.z - unit.z);
-      if (d > maxRange) continue;
-      if (!this.world.hasLineOfSight(unit.x, unit.z, f.x, f.z)) continue;
+      if (d > range) continue;
+      // 120mm Self-Propelled Mortar fires high-angle indirect arcs OVER buildings (no direct LOS needed!)
+      if (!unit.cfg.isMortar && !this.world.hasLineOfSight(unit.x, unit.z, f.x, f.z)) continue;
       if (d < bestScore) {
         bestScore = d;
         best = f;
@@ -1519,19 +1570,20 @@ class DefiladeArmorGame {
           if (u.order.target && !u.order.target.dead) {
             combatTarget = u.order.target;
             const d = Math.hypot(combatTarget.x - u.x, combatTarget.z - u.z);
-            const hasLOS = d < 138 && this.world.hasLineOfSight(u.x, u.z, combatTarget.x, combatTarget.z);
-            if (!hasLOS || d > 115) {
+            const engageMax = cfg.isMortar ? (cfg.indirectRange || 235) : 138;
+            const hasLOS = cfg.isMortar ? d < engageMax : (d < engageMax && this.world.hasLineOfSight(u.x, u.z, combatTarget.x, combatTarget.z));
+            if (!hasLOS || d > (cfg.isMortar ? 215 : 115)) {
               this._steerAndMoveUnit(u, combatTarget.x, combatTarget.z, null, dt, 0.9);
-              u.statusText = '追击集火';
+              u.statusText = cfg.isMortar ? '机动占领阵地' : '追击集火';
             } else {
               // Face frontal armor toward enemy!
               const faceYaw = Math.atan2(-(combatTarget.x - u.x), -(combatTarget.z - u.z));
               this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
-              u.statusText = '正面对射';
+              u.statusText = cfg.isMortar ? '120mm 曲射轰击' : '正面对射';
             }
           } else {
             u.order = null;
-            u.statusText = '待命设伏';
+            u.statusText = cfg.isMortar ? '曲射待命' : '待命设伏';
           }
         } else if (u.order?.type === 'breach') {
           if (u.order.target && !u.order.target.destroyed) {
@@ -1586,9 +1638,16 @@ class DefiladeArmorGame {
           u.turretLocalYaw = wrapAngle(u.turretLocalYaw + clamp(diff, -cfg.turretRate * dt, cfg.turretRate * dt));
           u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
 
+          if (cfg.isMortar) {
+            const dist = Math.hypot(fireGoal.x - u.x, fireGoal.z - u.z);
+            const targetElev = clamp(1.16 - dist * 0.0014, 0.78, 1.18); // Steep 45°–68° high-angle mortar elevation!
+            u.gunPitch += (targetElev - u.gunPitch) * Math.min(1, dt * 3.8);
+          }
+
           if (u.reloadTimer <= 0 && u.burstRemaining <= 0 && Math.abs(diff) < 0.14) {
             const dist = Math.hypot(fireGoal.x - u.x, fireGoal.z - u.z);
-            if (dist < 146 && (breachTarget || this.world.hasLineOfSight(u.x, u.z, fireGoal.x, fireGoal.z))) {
+            const maxR = cfg.isMortar ? (cfg.indirectRange || 235) : 146;
+            if (dist < maxR && (cfg.isMortar || breachTarget || this.world.hasLineOfSight(u.x, u.z, fireGoal.x, fireGoal.z))) {
               u.reloadTimer = cfg.reloadTime;
               u.burstRemaining = cfg.burstCount;
               u.burstTimer = 0;
@@ -1599,6 +1658,9 @@ class DefiladeArmorGame {
           const diff = wrapAngle(-u.turretLocalYaw);
           u.turretLocalYaw = wrapAngle(u.turretLocalYaw + clamp(diff, -cfg.turretRate * 0.6 * dt, cfg.turretRate * 0.6 * dt));
           u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
+          if (cfg.isMortar) {
+            u.gunPitch += (0.48 - u.gunPitch) * Math.min(1, dt * 2.5);
+          }
         }
 
         if (u.reloadTimer > 0) u.reloadTimer = Math.max(0, u.reloadTimer - dt);
@@ -1649,7 +1711,10 @@ class DefiladeArmorGame {
       u.rig.root.position.set(u.x, 0.14, u.z);
       u.rig.root.rotation.y = u.yaw;
       if (u.rig.turretPivot) u.rig.turretPivot.rotation.y = u.turretLocalYaw;
-      if (u.rig.gunPivot) u.rig.gunPivot.position.z = u.rig.gunBaseZ + u.recoil;
+      if (u.rig.gunPivot) {
+        u.rig.gunPivot.position.z = u.rig.gunBaseZ + u.recoil;
+        u.rig.gunPivot.rotation.x = u.gunPitch || 0;
+      }
     }
 
     // Soft separation between all living vehicles
@@ -1700,8 +1765,9 @@ class DefiladeArmorGame {
         }
       }
 
-      if (targetAlly) {
-        const hasLOS = bestDist < 145 && this.world.hasLineOfSight(e.x, e.z, targetAlly.x, targetAlly.z);
+        if (targetAlly) {
+        const engageMax = e.cfg.isMortar ? (e.cfg.indirectRange || 235) : 145;
+        const hasLOS = e.cfg.isMortar ? bestDist < engageMax : (bestDist < engageMax && this.world.hasLineOfSight(e.x, e.z, targetAlly.x, targetAlly.z));
         if (!e.passive) {
           let gx = targetAlly.x;
           let gz = targetAlly.z;
@@ -1725,7 +1791,7 @@ class DefiladeArmorGame {
             }
             const mv = this._steerAndMoveUnit(e, gx, gz, null, dt, 0.56);
             if (mv.hitWall) e.wpIndex = (e.wpIndex + 1) % this.world.waypoints.length;
-          } else if (bestDist > 85) {
+          } else if (bestDist > (e.cfg.isMortar ? 185 : 85)) {
             this._steerAndMoveUnit(e, targetAlly.x, targetAlly.z, null, dt, 0.52);
           } else {
             // Stop & face frontal armor toward player unit!
@@ -1740,9 +1806,13 @@ class DefiladeArmorGame {
         e.turretLocalYaw = wrapAngle(e.turretLocalYaw + clamp(diff, -e.cfg.turretRate * 0.65 * dt, e.cfg.turretRate * 0.65 * dt));
         e.turretWorldYaw = wrapAngle(e.yaw + e.turretLocalYaw);
 
+        if (e.cfg.isMortar) {
+          e.gunPitch = (e.gunPitch || 0.55) + (1.02 - (e.gunPitch || 0.55)) * Math.min(1, dt * 3.0);
+        }
+
         if (!e.passive) {
           e.reloadTimer -= dt;
-          if (hasLOS && bestDist < 142 && Math.abs(diff) < 0.16 && e.reloadTimer <= 0) {
+          if (hasLOS && bestDist < engageMax && Math.abs(diff) < 0.16 && e.reloadTimer <= 0) {
             this._fireOneRound(e, new THREE.Vector3(targetAlly.x, 1.5, targetAlly.z));
             e.reloadTimer = e.cfg.reloadTime * (1.28 + Math.random() * 0.5);
           }
@@ -1753,7 +1823,10 @@ class DefiladeArmorGame {
       e.rig.root.position.set(e.x, 0.14, e.z);
       e.rig.root.rotation.y = e.yaw;
       if (e.rig.turretPivot) e.rig.turretPivot.rotation.y = e.turretLocalYaw;
-      if (e.rig.gunPivot) e.rig.gunPivot.position.z = e.rig.gunBaseZ + e.recoil;
+      if (e.rig.gunPivot) {
+        e.rig.gunPivot.position.z = e.rig.gunBaseZ + e.recoil;
+        e.rig.gunPivot.rotation.x = e.gunPitch || 0;
+      }
     }
 
     // Wave progression & reinforcement unlock
@@ -1811,7 +1884,8 @@ class DefiladeArmorGame {
         }
         if (hit) break;
 
-        if (this.world.hitsBuilding(sp.x, sp.y, sp.z, 0.15)) {
+        // Mortar arcs cleanly clear residential rooftops on ascent!
+        if ((!pr.isMortarArc || pr.vel.y < -4) && this.world.hitsBuilding(sp.x, sp.y, sp.z, 0.15)) {
           this._explodeProjectile(pr, sp, 'building');
           hit = true;
           break;
@@ -1969,6 +2043,10 @@ class DefiladeArmorGame {
     if (sel.length > 0 && !this.directUnit) {
       this.rangeRing.visible = true;
       this.rangeRing.position.set(sel[0].x, 0.22, sel[0].z);
+      const isMortarSel = Boolean(sel[0].cfg.isMortar);
+      const scaleFactor = isMortarSel ? (sel[0].cfg.indirectRange || 235) / 140 : 1.0;
+      this.rangeRing.scale.setScalar(scaleFactor);
+      this.rangeRing.material.color.setHex(isMortarSel ? 0xf59e0b : 0x4ade80);
     } else {
       this.rangeRing.visible = false;
     }
