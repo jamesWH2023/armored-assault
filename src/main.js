@@ -5,7 +5,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { VEHICLES, getVehicleConfig } from './vehicles.js';
 import { SoundManager } from './audio.js';
 import { GameWorld } from './world.js';
-import { InputController } from './controls.js';
+import { RtsInputController } from './controls.js';
 import { Minimap } from './minimap.js';
 import { VfxSystem } from './vfx.js';
 
@@ -16,72 +16,67 @@ const wrapAngle = (a) => {
   return a;
 };
 
-class ArmoredTankGame {
+class DefiladeArmorGame {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
     const urlParams = new URLSearchParams(window.location.search);
     const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     this.isDesktop = urlParams.get('platform') === 'win' || (!hasTouch && window.innerWidth >= 900);
-    if (this.isDesktop) {
-      document.body.classList.add('platform-win');
-    }
+    document.body.classList.toggle('platform-win', this.isDesktop);
+    document.body.classList.toggle('platform-mobile', !this.isDesktop);
 
-    this.state = 'loading'; // loading | garage | playing | paused | gameover
+    this.state = 'loading'; // loading | garage | playing | modal
     this.mode = 'wave';     // wave | free
-    this.selectedVehicleId = 'mbt';
+    this.previewVehicleId = 'mbt';
     this.highQuality = true;
+    this.tacticalPaused = false;
+    this.attackMoveArmed = false;
+    this.directUnit = null; // non-null when in F5 Direct Control mode
 
     this.sound = new SoundManager();
-    this.minimap = new Minimap(document.getElementById('minimap-canvas'));
+    this.minimap = new Minimap(document.getElementById('minimap-canvas'), (wx, wz) => {
+      if (this.state !== 'playing' || this.directUnit) return;
+      this.camTargetX = clamp(wx, -230, 370);
+      this.camTargetZ = clamp(wz, -260, 320);
+    });
 
     this.vehicleTemplates = new Map();
     this.world = null;
-    this.player = null;
-    this.garageShowcase = null;
+    this.garageShowcase = [];
+    this.allies = [];
     this.enemies = [];
     this.projectiles = [];
     this.pickups = [];
+    this.unitPlates = new Map();
 
-    // Combat state
+    // Combat metrics
     this.wave = 1;
     this.kills = 0;
     this.destructCount = 0;
     this.waveClearTimer = 0;
-    this.sniperMode = false;
-    this.lockedEnemy = null;
-    this.ammoType = 'AP'; // AP | HE
     this.repairCooldown = 0;
+    this.reinforceCharges = 0;
     this.cameraShake = 0;
-    this.damageArcTimer = 0;
-    this.damageArcAngle = 0;
 
-    // Camera rig
-    this.camYaw = 0.56;
-    this.camPitch = 0.24;
-    this.garageOrbit = 0.4;
-    this.aimWorldPoint = new THREE.Vector3();
+    // Defilade Oblique Top-Down RTS Camera state
+    this.camTargetX = 92;
+    this.camTargetZ = 184;
+    this.camYaw = 0.56;       // Oblique angle looking over 后湖大道 & 同安家园
+    this.camZoom = 86;        // Distance from ground target (24..235m)
+    this.camPitchOffset = 0;  // Fine tilt adjustment via MMB drag
+    this.garageOrbit = 0.55;
+
+    // Right-drag facing preview state
+    this.facingDragOrigin = null;
+    this.facingDragAngle = 0;
+
+    this.raycaster = new THREE.Raycaster();
+    this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.14);
 
     this._initRendererAndScene();
+    this._initTacticalOverlays();
     this._initUI();
-    this.input = new InputController({
-      isPlaying: () => this.state === 'playing',
-      onFirstGesture: () => this.sound.unlock(),
-      onFirePressed: () => this._tryPlayerFire(),
-      onToggleSniper: () => this._toggleSniper(),
-      onSetSniper: (flag) => this._setSniper(flag),
-      onToggleLock: () => this._toggleTargetLock(),
-      onSelectAmmo: (t) => this._setAmmoType(t),
-      onRepair: () => this._useRepairKit(),
-      onPointerLockChange: (locked) => {
-        if (this.el.pcLockHint) {
-          this.el.pcLockHint.classList.toggle('hidden', locked || this.state !== 'playing');
-        }
-      },
-      onTogglePause: () => {
-        if (this.state === 'playing') this._openModal('paused');
-        else if (this.state === 'paused') this._resumeGame();
-      },
-    }, { isDesktop: this.isDesktop });
+    this._initInput();
 
     this._loadAllAssets();
     this._lastTime = performance.now();
@@ -105,32 +100,30 @@ class ArmoredTankGame {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x9dc3df);
-    this.scene.fog = new THREE.FogExp2(0xb8d4e6, 0.0019);
+    this.scene.fog = new THREE.FogExp2(0xb8d4e6, 0.00145);
 
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.4, 950);
+    this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 1100);
 
-    // Warm Wuhan daylight hemisphere + sun light
-    const hemi = new THREE.HemisphereLight(0xdbeeff, 0x6b675c, 0.92);
+    const hemi = new THREE.HemisphereLight(0xdbeeff, 0x6b675c, 0.94);
     this.scene.add(hemi);
 
     this.sun = new THREE.DirectionalLight(0xfff4dc, 1.95);
-    this.sun.position.set(140, 210, 120);
+    this.sun.position.set(140, 220, 120);
     this.sun.castShadow = true;
     const shadowRes = this.isDesktop ? 2048 : 1024;
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.camera.near = 20;
-    this.sun.shadow.camera.far = 420;
-    const sc = this.isDesktop ? 130 : 95;
+    this.sun.shadow.camera.far = 520;
+    const sc = this.isDesktop ? 165 : 110;
     this.sun.shadow.camera.left = -sc;
     this.sun.shadow.camera.right = sc;
     this.sun.shadow.camera.top = sc;
     this.sun.shadow.camera.bottom = -sc;
-    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.bias = -0.0007;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
-    // Subtle sky dome gradient
-    const skyGeo = new THREE.SphereGeometry(780, 16, 12);
+    const skyGeo = new THREE.SphereGeometry(850, 16, 12);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -161,7 +154,6 @@ class ArmoredTankGame {
 
     this.vfx = new VfxSystem(this.scene);
 
-    // Resize listener (handles iPhone Safari address bar show/hide & rotation!)
     const onResize = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -170,29 +162,61 @@ class ArmoredTankGame {
       const maxDpr = this.highQuality ? 2 : 1.25;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       this.renderer.setSize(w, h);
-      this._checkOrientationTip();
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', () => setTimeout(onResize, 180));
+  }
+
+  _initTacticalOverlays() {
+    this.overlayGroup = new THREE.Group();
+    this.scene.add(this.overlayGroup);
+
+    // Firing range ring around primary selected unit
+    const rangeGeo = new THREE.RingGeometry(138, 140, 64);
+    rangeGeo.rotateX(-Math.PI / 2);
+    this.rangeRing = new THREE.Mesh(
+      rangeGeo,
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, side: THREE.DoubleSide }),
+    );
+    this.rangeRing.position.y = 0.24;
+    this.rangeRing.visible = false;
+    this.overlayGroup.add(this.rangeRing);
+
+    // Right-click & drag Defilade facing preview arrow
+    this.facingPreview = new THREE.Group();
+    const fpRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.3, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    const fpShaft = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.1, 10).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    fpShaft.position.z = -5.5;
+    const fpTip = new THREE.Mesh(
+      new THREE.ConeGeometry(2.2, 4.2, 4).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x86efac, transparent: true, opacity: 0.92 }),
+    );
+    fpTip.position.z = -11.5;
+    this.facingPreview.add(fpRing, fpShaft, fpTip);
+    this.facingPreview.position.y = 0.35;
+    this.facingPreview.visible = false;
+    this.overlayGroup.add(this.facingPreview);
+
+    // Pulsing ground click feedback markers
+    this.orderPings = [];
+    this.orderLinesGroup = new THREE.Group();
+    this.overlayGroup.add(this.orderLinesGroup);
   }
 
   _initUI() {
     this.el = {
       garage: document.getElementById('garage-overlay'),
       hud: document.getElementById('hud'),
-      reticle: document.getElementById('reticle'),
-      reticleReloadArc: document.getElementById('reticle-reload-arc'),
-      reticleDot: document.getElementById('reticle-dot'),
-      reticleHit: document.getElementById('reticle-hit'),
-      reticleInfo: document.getElementById('reticle-info'),
-      sniperOverlay: document.getElementById('sniper-overlay'),
-      damageArc: document.getElementById('damage-arc'),
+      platesLayer: document.getElementById('unit-plates-layer'),
+      tpBanner: document.getElementById('tactical-pause-banner'),
+      directReticle: document.getElementById('direct-reticle'),
       toastLayer: document.getElementById('toast-layer'),
-      portraitTip: document.getElementById('portrait-tip'),
-      targetBanner: document.getElementById('target-banner'),
-      targetName: document.getElementById('target-name'),
-      targetHpFill: document.getElementById('target-hp-fill'),
-      targetDist: document.getElementById('target-dist'),
       vehGrid: document.getElementById('veh-grid'),
       specTitle: document.getElementById('spec-title'),
       specDesc: document.getElementById('spec-desc'),
@@ -202,25 +226,29 @@ class ArmoredTankGame {
       loadBarFill: document.getElementById('load-bar-fill'),
       hudModeLabel: document.getElementById('hud-mode-label'),
       hudWave: document.getElementById('hud-wave'),
+      hudAllies: document.getElementById('hud-allies'),
       hudEnemies: document.getElementById('hud-enemies'),
       hudKills: document.getElementById('hud-kills'),
       hudDestruct: document.getElementById('hud-destruct'),
-      hudVehName: document.getElementById('hud-veh-name'),
-      hudSpeed: document.getElementById('hud-speed'),
-      hudHpFill: document.getElementById('hud-hp-fill'),
-      hudHpText: document.getElementById('hud-hp-text'),
-      fireBtn: document.getElementById('btn-fire'),
-      fireRingFg: document.getElementById('fire-ring-fg'),
-      fireLabel: document.getElementById('fire-label'),
-      sniperBtn: document.getElementById('btn-sniper'),
-      lockBtn: document.getElementById('btn-lock'),
-      ammoApBtn: document.getElementById('btn-ammo-ap'),
-      ammoHeBtn: document.getElementById('btn-ammo-he'),
-      repairBtn: document.getElementById('btn-repair'),
-      repairLabel: document.getElementById('repair-label'),
-      qualityBtn: document.getElementById('btn-quality'),
-      muteBtn: document.getElementById('btn-mute'),
-      menuBtn: document.getElementById('btn-menu'),
+      platoonCards: document.getElementById('platoon-cards'),
+      btnTacPause: document.getElementById('btn-tac-pause'),
+      btnCamReset: document.getElementById('btn-cam-reset'),
+      btnQuality: document.getElementById('btn-quality'),
+      btnMute: document.getElementById('btn-mute'),
+      btnMenu: document.getElementById('btn-menu'),
+      btnSelectAll: document.getElementById('btn-select-all'),
+      btnReinforce: document.getElementById('btn-reinforce'),
+      cmdAttackMove: document.getElementById('cmd-attack-move'),
+      cmdStop: document.getElementById('cmd-stop'),
+      cmdAmmo: document.getElementById('cmd-ammo'),
+      cmdAmmoK: document.getElementById('cmd-ammo-k'),
+      cmdAmmoT: document.getElementById('cmd-ammo-t'),
+      cmdRepair: document.getElementById('cmd-repair'),
+      cmdRepairT: document.getElementById('cmd-repair-t'),
+      cmdDirect: document.getElementById('cmd-direct'),
+      cmdDirectT: document.getElementById('cmd-direct-t'),
+      cmdTouchMode: document.getElementById('cmd-touch-mode'),
+      cmdTouchT: document.getElementById('cmd-touch-t'),
       modal: document.getElementById('modal-overlay'),
       modalKicker: document.getElementById('modal-kicker'),
       modalTitle: document.getElementById('modal-title'),
@@ -228,40 +256,29 @@ class ArmoredTankGame {
       modalPrimary: document.getElementById('btn-modal-primary'),
       modalRestart: document.getElementById('btn-modal-restart'),
       modalGarage: document.getElementById('btn-modal-garage'),
-      pcReloadVal: document.getElementById('pc-reload-val'),
-      pcReloadFill: document.getElementById('pc-reload-fill'),
-      pcLockHint: document.getElementById('pc-lock-hint'),
     };
 
-    if (this.isDesktop) {
-      const kicker = document.querySelector('.garage-kicker');
-      const hint = document.querySelector('.garage-hint');
-      const mini = document.querySelector('.controls-mini');
-      if (kicker) kicker.textContent = "WUHAN · TONG'AN JIAYUAN · WINDOWS PC 3D";
-      if (hint) hint.textContent = 'Windows 键鼠操控 · 2K 高清阴影与物理破拆';
-      if (mini) mini.textContent = 'WASD 驾驶 · 鼠标锁定瞄准 · 左键/空格开火 · 右键/Shift/滚轮 开镜 · F 锁定 · 1/2 弹种';
-    }
-
-    // Build 4 vehicle selector cards
-    VEHICLES.forEach((v) => {
+    // Briefing cards: inspect any of the 4 platoon vehicles (all 4 deploy together!)
+    VEHICLES.forEach((v, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `veh-card${v.id === this.selectedVehicleId ? ' active' : ''}`;
+      btn.className = `veh-card${v.id === this.previewVehicleId ? ' active' : ''}`;
       btn.dataset.vid = v.id;
       btn.innerHTML = `
-        <span class="veh-card-role">${v.role}</span>
+        <span class="veh-card-role">编队 ${idx + 1} 号 · ${v.role}</span>
         <span class="veh-card-name">${v.name}</span>
         <span class="veh-card-gun">${v.gunLabel}</span>
       `;
       btn.addEventListener('click', () => {
         this.sound.unlock();
-        this._selectVehicle(v.id);
+        this.previewVehicleId = v.id;
+        this.el.vehGrid.querySelectorAll('.veh-card').forEach((c) => c.classList.toggle('active', c === btn));
+        this._renderBriefSpecs();
       });
       this.el.vehGrid.appendChild(btn);
     });
-    this._renderVehicleSpecs();
+    this._renderBriefSpecs();
 
-    // Mode buttons
     document.querySelectorAll('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.sound.unlock();
@@ -277,63 +294,176 @@ class ArmoredTankGame {
       });
     });
 
-    document.getElementById('btn-dismiss-portrait').addEventListener('click', () => {
-      this._portraitDismissed = true;
-      this.el.portraitTip.classList.add('hidden');
-    });
+    document.getElementById('btn-tp-resume').addEventListener('click', () => this._toggleTacticalPause());
+    this.el.btnTacPause.addEventListener('click', () => this._toggleTacticalPause());
+    this.el.btnCamReset.addEventListener('click', () => this._focusSelectedOrPlatoon());
 
-    this.el.qualityBtn.addEventListener('click', () => {
+    this.el.btnQuality.addEventListener('click', () => {
       this.highQuality = !this.highQuality;
-      this.el.qualityBtn.textContent = this.highQuality ? '高画质' : '流畅';
+      this.el.btnQuality.textContent = this.highQuality ? '高画质' : '流畅';
       this.renderer.shadowMap.enabled = this.highQuality;
       this.sun.castShadow = this.highQuality;
       const maxDpr = this.highQuality ? 2 : 1.25;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
-      this._toast(this.highQuality ? '已切换至高画质阴影模式' : '已切换至流畅省电模式 (60FPS)');
+      this._toast(this.highQuality ? '已切换至高画质阴影模式' : '已切换至流畅 60FPS 模式');
     });
 
-    this.el.muteBtn.addEventListener('click', async () => {
-      await this.sound.unlock();
+    this.el.btnMute.addEventListener('click', () => {
+      this.sound.unlock();
       const muted = this.sound.toggleMute();
-      this.el.muteBtn.textContent = muted ? '🔇' : '🔊';
+      this.el.btnMute.textContent = muted ? '🔇' : '🔊';
     });
 
-    this.el.menuBtn.addEventListener('click', () => {
+    this.el.btnMenu.addEventListener('click', () => {
       if (this.state === 'playing') this._openModal('paused');
     });
 
-    this.el.modalPrimary.addEventListener('click', () => {
-      if (this.state === 'paused') this._resumeGame();
-      else this._startMatch();
+    this.el.btnSelectAll.addEventListener('click', () => this._selectAllAllies());
+    this.el.btnReinforce.addEventListener('click', () => this._callReinforcement());
+
+    this.el.cmdAttackMove.addEventListener('click', () => this._armAttackMove());
+    this.el.cmdStop.addEventListener('click', () => this._stopSelected());
+    this.el.cmdAmmo.addEventListener('click', () => this._toggleSelectedAmmo());
+    this.el.cmdRepair.addEventListener('click', () => this._repairSelected());
+    this.el.cmdDirect.addEventListener('click', () => this._toggleDirectControl());
+    this.el.cmdTouchMode.addEventListener('click', () => {
+      this.input.touchCommandMode = !this.input.touchCommandMode;
+      this.el.cmdTouchT.textContent = this.input.touchCommandMode ? '指令模式' : '点选模式';
+      this._toast(this.input.touchCommandMode ? '点击地面/敌军直接下达行军与集火指令' : '点击单位切换选中状态');
     });
 
+    this.el.modalPrimary.addEventListener('click', () => {
+      if (this._modalType === 'paused') this._resumeFromModal();
+      else this._startMatch();
+    });
     this.el.modalRestart.addEventListener('click', () => this._startMatch());
     this.el.modalGarage.addEventListener('click', () => this._returnToGarage());
   }
 
-  _checkOrientationTip() {
-    if (this._portraitDismissed || this.state !== 'playing') {
-      this.el.portraitTip.classList.add('hidden');
-      return;
-    }
-    const isPortrait = window.innerHeight > window.innerWidth * 1.05 && window.innerWidth < 760;
-    this.el.portraitTip.classList.toggle('hidden', !isPortrait);
-  }
-
-  _selectVehicle(id) {
-    this.selectedVehicleId = id;
-    this.el.vehGrid.querySelectorAll('.veh-card').forEach((c) => {
-      c.classList.toggle('active', c.dataset.vid === id);
+  _initInput() {
+    this.input = new RtsInputController(this.canvas, {
+      isActive: () => this.state === 'playing',
+      isDirectControl: () => Boolean(this.directUnit),
+      isAttackMoveArmed: () => this.attackMoveArmed,
+      onFirstGesture: () => this.sound.unlock(),
+      onLeftClick: (x, y, shift) => this._handleLeftClick(x, y, shift),
+      onBoxSelect: (x1, y1, x2, y2, shift) => this._handleBoxSelect(x1, y1, x2, y2, shift),
+      onRightClick: (x, y) => this._handleContextOrder(x, y, null),
+      onRightDragStart: (x, y) => {
+        const pt = this._screenToGround(x, y);
+        if (pt && this._getSelectedAllies().length > 0) {
+          this.facingDragOrigin = pt;
+        }
+      },
+      onRightDragMove: (x, y) => {
+        if (!this.facingDragOrigin) return;
+        const pt = this._screenToGround(x, y);
+        if (!pt) return;
+        const dx = pt.x - this.facingDragOrigin.x;
+        const dz = pt.z - this.facingDragOrigin.z;
+        if (Math.hypot(dx, dz) > 2.0) {
+          this.facingDragAngle = Math.atan2(-dx, -dz);
+          this.facingPreview.position.set(this.facingDragOrigin.x, 0.35, this.facingDragOrigin.z);
+          this.facingPreview.rotation.y = this.facingDragAngle;
+          this.facingPreview.visible = true;
+        }
+      },
+      onRightDragEnd: (x, y) => {
+        this.facingPreview.visible = false;
+        if (!this.facingDragOrigin) return;
+        const pt = this._screenToGround(x, y);
+        let facing = null;
+        if (pt) {
+          const dx = pt.x - this.facingDragOrigin.x;
+          const dz = pt.z - this.facingDragOrigin.z;
+          if (Math.hypot(dx, dz) > 2.0) {
+            facing = Math.atan2(-dx, -dz);
+          }
+        }
+        this._issueMoveFormation(this.facingDragOrigin.x, this.facingDragOrigin.z, facing, false);
+        this.facingDragOrigin = null;
+      },
+      onAttackMoveClick: (x, y) => {
+        this.attackMoveArmed = false;
+        this.canvas.classList.remove('attack-cursor');
+        this.el.cmdAttackMove.classList.remove('active');
+        const pt = this._screenToGround(x, y);
+        if (pt) this._issueMoveFormation(pt.x, pt.z, null, true);
+      },
+      onCancelAttackMove: () => {
+        this.attackMoveArmed = false;
+        this.canvas.classList.remove('attack-cursor');
+        this.el.cmdAttackMove.classList.remove('active');
+      },
+      onTouchTap: (x, y, cmdMode) => {
+        // First check if user tapped an ally unit
+        const hitAlly = this._pickUnitAtScreen(x, y, this.allies);
+        if (hitAlly) {
+          this._selectOnly(hitAlly);
+          return;
+        }
+        if (cmdMode && this._getSelectedAllies().length > 0) {
+          this._handleContextOrder(x, y, null);
+        }
+      },
+      onCameraOrbit: (dx, dy) => {
+        this.camYaw = wrapAngle(this.camYaw - dx * 0.0055);
+        this.camPitchOffset = clamp(this.camPitchOffset + dy * 0.0035, -0.24, 0.24);
+      },
+      onCameraZoom: (deltaY) => {
+        const factor = deltaY > 0 ? 1.1 : 0.91;
+        this.camZoom = clamp(this.camZoom * factor, 24, 235);
+      },
+      onCameraPanPixels: (dx, dy) => {
+        const speed = this.camZoom * 0.0018;
+        const cos = Math.cos(this.camYaw);
+        const sin = Math.sin(this.camYaw);
+        const rx = -dx * speed;
+        const rz = -dy * speed;
+        this.camTargetX = clamp(this.camTargetX + rx * cos + rz * sin, -230, 370);
+        this.camTargetZ = clamp(this.camTargetZ - rx * sin + rz * cos, -260, 320);
+      },
+      onToggleTacticalPause: () => this._toggleTacticalPause(),
+      onToggleDirectControl: () => this._toggleDirectControl(),
+      onDirectFire: () => {
+        if (this.directUnit && !this.directUnit.dead && this.directUnit.reloadTimer <= 0 && this.directUnit.burstRemaining <= 0) {
+          this.directUnit.reloadTimer = this.directUnit.cfg.reloadTime;
+          this.directUnit.burstRemaining = this.directUnit.cfg.burstCount;
+          this.directUnit.burstTimer = 0;
+        }
+      },
+      onSelectAll: () => this._selectAllAllies(),
+      onSelectUnitIndex: (idx, additive) => {
+        const u = this.allies[idx];
+        if (!u || u.dead) return;
+        if (additive) u.selected = !u.selected;
+        else this._selectOnly(u);
+        this._syncSelectionVisuals();
+      },
+      onArmAttackMove: () => this._armAttackMove(),
+      onStopSelected: () => this._stopSelected(),
+      onToggleAmmo: () => this._toggleSelectedAmmo(),
+      onRepairSelected: () => this._repairSelected(),
+      onFocusSelected: () => this._focusSelectedOrPlatoon(),
+      onEscape: () => {
+        if (this.directUnit) {
+          this._toggleDirectControl();
+        } else if (this.attackMoveArmed) {
+          this.attackMoveArmed = false;
+          this.canvas.classList.remove('attack-cursor');
+          this.el.cmdAttackMove.classList.remove('active');
+        } else if (this.state === 'playing') {
+          this._openModal('paused');
+        } else if (this.state === 'modal' && this._modalType === 'paused') {
+          this._resumeFromModal();
+        }
+      },
     });
-    this._renderVehicleSpecs();
-    if (this.state === 'garage') {
-      this._updateGarageShowcase();
-    }
   }
 
-  _renderVehicleSpecs() {
-    const v = getVehicleConfig(this.selectedVehicleId);
-    this.el.specTitle.textContent = v.name;
+  _renderBriefSpecs() {
+    const v = getVehicleConfig(this.previewVehicleId);
+    this.el.specTitle.textContent = `${v.name} · 合成排 4 车协同出击`;
     this.el.specDesc.textContent = v.desc;
     const rows = [
       ['火力', v.stats.firepower],
@@ -370,35 +500,29 @@ class ArmoredTankGame {
       done++;
       const pct = Math.round((done / totalTasks) * 100);
       this.el.loadBarFill.style.width = `${pct}%`;
-      this.el.startBtn.textContent = pct < 100 ? `${label} (${pct}%)` : '进入同安家园战场';
+      this.el.startBtn.textContent = pct < 100 ? `${label} (${pct}%)` : '部署合成排 · 开始战术指挥';
     };
 
     try {
-      // 1. World metadata JSON
       const worldRes = await fetch('./assets/world_data.json');
       const worldData = await worldRes.json();
-      bump('加载同安家园地形数据');
+      bump('加载同安家园沙盘数据');
 
-      // 2. Map GLB (Draco compressed 1.16 MB)
       const mapGltf = await loadGlb('./assets/map.glb');
       mapGltf.scene.traverse((obj) => {
         if (obj.isMesh) {
           obj.receiveShadow = true;
-          // Cast shadows on buildings only (skip huge ground plane for crisp shadow depth)
           if (obj.name.includes('Buildings') || obj.name.includes('Mass')) {
             obj.castShadow = true;
           }
-          if (obj.material) {
-            obj.material.side = THREE.FrontSide;
-          }
+          if (obj.material) obj.material.side = THREE.FrontSide;
         }
       });
       this.scene.add(mapGltf.scene);
       this.world = new GameWorld(this.scene, worldData);
       this.minimap.bakeStatic(worldData);
-      bump('加载同安家园 3D 场景');
+      bump('加载同安家园 3D 地图');
 
-      // 3. All 4 real armored vehicle GLBs in parallel
       await Promise.all(
         VEHICLES.map(async (v) => {
           const gltf = await loadGlb(v.glb);
@@ -415,89 +539,98 @@ class ArmoredTankGame {
 
       this.state = 'garage';
       this.el.startBtn.disabled = false;
-      this.el.startBtn.textContent = '开始突击 · 进入同安家园';
+      this.el.startBtn.textContent = '部署 4 车编队 · 进入同安家园战场';
       this.el.loadBarWrap.classList.add('hidden');
-      this._updateGarageShowcase();
+      this._buildGarageShowcase();
     } catch (err) {
       console.error('Asset load error:', err);
       this.el.startBtn.textContent = '加载失败，请刷新重试';
     }
   }
 
-  _cloneVehicleRig(vehicleId, isEnemy = false) {
+  _cloneVehicleRig(vehicleId, team) {
     const tpl = this.vehicleTemplates.get(vehicleId);
     const root = tpl.clone(true);
     let turretPivot = null;
     let gunPivot = null;
     let muzzleTip = null;
-    let hullMesh = null;
 
     root.traverse((obj) => {
       if (obj.name.startsWith('TurretPivot')) turretPivot = obj;
       else if (obj.name.startsWith('GunPivot')) gunPivot = obj;
       else if (obj.name.startsWith('MuzzleTip')) muzzleTip = obj;
-      else if (obj.isMesh && obj.name.startsWith('Hull')) hullMesh = obj;
 
-      if (isEnemy && obj.isMesh && obj.material) {
-        // Subtle warm desert/reddish hostile tint on enemy armor so friends/foes read cleanly on small iPhone screens
+      if (team === 'enemy' && obj.isMesh && obj.material) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         const cloned = mats.map((m) => {
           const cm = m.clone();
-          if (cm.color) {
-            cm.color.lerp(new THREE.Color(0x9a4838), 0.24);
-          }
+          if (cm.color) cm.color.lerp(new THREE.Color(0x9a4838), 0.28);
           return cm;
         });
         obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
       }
     });
 
-    // Ensure gun recoil pivot wrapper exists
     const gunBaseZ = gunPivot ? gunPivot.position.z : 0;
 
-    // Optional overhead tactical marker ring for enemies
-    let hpSprite = null;
-    if (isEnemy) {
-      const markerGeo = new THREE.RingGeometry(2.6, 3.05, 24);
-      markerGeo.rotateX(-Math.PI / 2);
-      const markerMat = new THREE.MeshBasicMaterial({
-        color: 0xef4444,
-        transparent: true,
-        opacity: 0.65,
-        side: THREE.DoubleSide,
-      });
-      hpSprite = new THREE.Mesh(markerGeo, markerMat);
-      hpSprite.position.y = 0.26;
-      root.add(hpSprite);
-    }
+    // Ground selection / team identification ring
+    const ringColor = team === 'enemy' ? 0xef4444 : 0x38bdf8;
+    const ringGeo = new THREE.RingGeometry(2.8, 3.35, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: team === 'enemy' ? 0.65 : 0.45,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.25;
+    root.add(ring);
 
-    return { root, hullMesh, turretPivot, gunPivot, muzzleTip, gunBaseZ, marker: hpSprite };
+    // Frontal armor chevron indicator on ground ring (visualizes Defilade facing!)
+    const chevGeo = new THREE.ConeGeometry(0.75, 1.5, 3);
+    chevGeo.rotateX(-Math.PI / 2);
+    const chevMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const chevron = new THREE.Mesh(chevGeo, chevMat);
+    chevron.position.set(0, 0.28, -4.1);
+    root.add(chevron);
+
+    return { root, turretPivot, gunPivot, muzzleTip, gunBaseZ, ring, chevron };
   }
 
-  _updateGarageShowcase() {
-    if (this.garageShowcase) {
-      this.scene.remove(this.garageShowcase.root);
-      this.garageShowcase = null;
-    }
-    const rig = this._cloneVehicleRig(this.selectedVehicleId, false);
-    rig.root.position.set(116, 0.14, 168);
-    rig.root.rotation.y = 0.54;
-    this.scene.add(rig.root);
-    this.garageShowcase = rig;
+  _buildGarageShowcase() {
+    this._clearGarageShowcase();
+    // Stage all 4 platoon vehicles in tactical wedge formation on 后湖大道
+    const spots = [
+      [118, 169, 2.08],
+      [129, 177, 2.08],
+      [108, 160, 2.08],
+      [120, 184, 2.08],
+    ];
+    VEHICLES.forEach((v, i) => {
+      const rig = this._cloneVehicleRig(v.id, 'ally');
+      rig.root.position.set(spots[i][0], 0.14, spots[i][1]);
+      rig.root.rotation.y = spots[i][2];
+      this.scene.add(rig.root);
+      this.garageShowcase.push(rig);
+    });
+  }
+
+  _clearGarageShowcase() {
+    for (const r of this.garageShowcase) this.scene.remove(r.root);
+    this.garageShowcase = [];
   }
 
   _clearEntities() {
-    if (this.garageShowcase) {
-      this.scene.remove(this.garageShowcase.root);
-      this.garageShowcase = null;
+    this._clearGarageShowcase();
+    for (const u of [...this.allies, ...this.enemies]) {
+      this.scene.remove(u.rig.root);
     }
-    if (this.player) {
-      this.scene.remove(this.player.rig.root);
-      this.player = null;
-    }
-    for (const e of this.enemies) {
-      this.scene.remove(e.rig.root);
-    }
+    this.allies = [];
     this.enemies = [];
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
@@ -511,144 +644,66 @@ class ArmoredTankGame {
       k.mesh.material.dispose();
     }
     this.pickups = [];
+    for (const p of this.orderPings) {
+      this.overlayGroup.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      p.mesh.material.dispose();
+    }
+    this.orderPings = [];
+    this._clearOrderLines();
+    this.el.platesLayer.innerHTML = '';
+    this.unitPlates.clear();
     this.vfx.clearAll();
   }
 
-  _startMatch() {
-    this._clearEntities();
-    this.world.resetDestructibles();
-    this.input.reset();
-
-    const cfg = getVehicleConfig(this.selectedVehicleId);
-    const rig = this._cloneVehicleRig(cfg.id, false);
-
-    // Spawn on Houhu Avenue outside Tong'an Jiayuan SE entrance facing SW straight down 后湖大道
-    const startX = 118;
-    const startZ = 169;
-    const startYaw = 2.08; // Aligns cleanly with 后湖大道 boulevard toward retail strip & incoming enemies
-    rig.root.position.set(startX, 0.14, startZ);
-    rig.root.rotation.y = startYaw;
-    this.scene.add(rig.root);
-
-    this.player = {
-      cfg,
-      rig,
-      x: startX,
-      z: startZ,
-      yaw: startYaw,
-      speed: 0,
-      turretLocalYaw: 0,
-      turretWorldYaw: startYaw,
-      gunPitch: 0,
-      chassisPitch: 0,
-      chassisPitchVel: 0,
-      recoil: 0,
-      hp: cfg.maxHp,
-      maxHp: cfg.maxHp,
-      reloadTimer: 0,
-      burstRemaining: 0,
-      burstTimer: 0,
-      dead: false,
-    };
-
-    this.camYaw = startYaw;
-    this.camPitch = 0.21;
-    this.wave = 1;
-    this.kills = 0;
-    this.destructCount = 0;
-    this.waveClearTimer = 0;
-    this.sniperMode = false;
-    this.lockedEnemy = null;
-    this.repairCooldown = 0;
-    this._setAmmoType('AP');
-
-    this.state = 'playing';
-    this.el.garage.classList.add('hidden');
-    this.el.modal.classList.add('hidden');
-    this.el.hud.classList.remove('hidden');
-    this.el.reticle.classList.remove('hidden');
-    this.el.sniperOverlay.classList.add('hidden');
-    this.el.sniperBtn.classList.remove('active');
-    this.el.lockBtn.classList.remove('active');
-    this.el.hudVehName.textContent = cfg.name;
-    this.el.hudModeLabel.textContent = this.mode === 'wave' ? '波次' : '模式';
-    if (this.el.pcLockHint) {
-      this.el.pcLockHint.classList.toggle('hidden', !this.isDesktop || this.input.pointerLocked);
+  _clearOrderLines() {
+    while (this.orderLinesGroup.children.length > 0) {
+      const ch = this.orderLinesGroup.children[0];
+      this.orderLinesGroup.remove(ch);
+      ch.geometry?.dispose();
+      ch.material?.dispose();
     }
-    this._checkOrientationTip();
-
-    this.sound.startAmbience();
-
-    if (this.mode === 'wave') {
-      this._spawnWave(1);
-    } else {
-      this.el.hudWave.textContent = '自由';
-      this._toast('自由破拆模式：撞毁门楼、轰击商铺路障或环游同安家园！');
-      // Spawn 2 stationary target drones along Houhu Ave for optional gunnery practice
-      this._spawnEnemy('afv6x6', 32, 218, -2.1, true);
-      this._spawnEnemy('afv8x8', -42, 260, -2.1, true);
-    }
-    this._updateHudStatic();
   }
 
-  _spawnWave(waveNum) {
-    this.wave = waveNum;
-    const roster =
-      waveNum === 1
-        ? ['afv6x6', 'afv8x8', 'afv6x6']
-        : waveNum === 2
-          ? ['afv6x6', 'ifv', 'afv8x8', 'ifv']
-          : ['mbt', 'ifv', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['mbt'] : [])];
-
-    // Candidate spawn spots along Houhu Ave, East Ave, and internal lanes (always far enough from player)
-    const candidates = [
-      [18, 226],
-      [-55, 272],
-      [-125, 316],
-      [210, 122],
-      [295, 82],
-      [340, -10],
-      [68, 92],
-      [-32, 152],
-      [-112, 158],
-    ].sort((a, b) => {
-      const da = Math.hypot(a[0] - this.player.x, a[1] - this.player.z);
-      const db = Math.hypot(b[0] - this.player.x, b[1] - this.player.z);
-      return Math.abs(da - 135) - Math.abs(db - 135);
+  _createUnitPlate(unit) {
+    const div = document.createElement('div');
+    div.className = `unit-plate ${unit.team}`;
+    const shortName = unit.cfg.id === 'mbt' ? 'MBT' : unit.cfg.id === 'afv6x6' ? '6×6' : unit.cfg.id === 'afv8x8' ? '8×8' : 'IFV';
+    const prefix = unit.team === 'ally' ? `[${unit.slot + 1}] ` : '';
+    div.innerHTML = `
+      <div class="unit-plate-top">
+        <span class="unit-plate-name">${prefix}${shortName}</span>
+        ${unit.team === 'ally' ? `<span class="unit-plate-tag">${unit.ammoType}</span>` : ''}
+      </div>
+      <div class="unit-plate-hp"><div class="unit-plate-hp-fill"></div></div>
+    `;
+    this.el.platesLayer.appendChild(div);
+    this.unitPlates.set(unit.id, {
+      el: div,
+      fill: div.querySelector('.unit-plate-hp-fill'),
+      tag: div.querySelector('.unit-plate-tag'),
     });
-
-    let spotIdx = 0;
-    roster.forEach((vid) => {
-      // Pick first candidate at least 70m from player
-      let chosen = candidates[spotIdx % candidates.length];
-      for (let k = 0; k < candidates.length; k++) {
-        const c = candidates[(spotIdx + k) % candidates.length];
-        if (Math.hypot(c[0] - this.player.x, c[1] - this.player.z) > 65 && this.world.isClearSpawn(c[0], c[1])) {
-          chosen = c;
-          spotIdx = (spotIdx + k + 1) % candidates.length;
-          break;
-        }
-      }
-      const yawToPlayer = Math.atan2(-(this.player.x - chosen[0]), -(this.player.z - chosen[1]));
-      this._spawnEnemy(vid, chosen[0], chosen[1], yawToPlayer, false);
-    });
-
-    this._toast(`第 ${waveNum} 波敌方装甲编队已进入后湖大道！（共 ${roster.length} 辆）`);
   }
 
-  _spawnEnemy(vehicleId, x, z, yaw, passive = false) {
+  _removeUnitPlate(unitId) {
+    const p = this.unitPlates.get(unitId);
+    if (p) {
+      p.el.remove();
+      this.unitPlates.delete(unitId);
+    }
+  }
+
+  _spawnAllyUnit(vehicleId, slot, x, z, yaw) {
     const cfg = getVehicleConfig(vehicleId);
-    const rig = this._cloneVehicleRig(vehicleId, true);
+    const rig = this._cloneVehicleRig(vehicleId, 'ally');
     rig.root.position.set(x, 0.14, z);
     rig.root.rotation.y = yaw;
     this.scene.add(rig.root);
 
-    // Scale enemy HP modestly so mobile matches feel punchy and rewarding
-    const hpScale = this.mode === 'free' ? 0.65 : 0.62 + (this.wave - 1) * 0.1;
-    const maxHp = Math.round(cfg.maxHp * hpScale);
-
-    this.enemies.push({
-      id: `enemy_${Date.now()}_${Math.random()}`,
+    const unit = {
+      id: `ally_${slot}_${Date.now()}`,
+      team: 'ally',
+      slot,
       cfg,
       rig,
       x,
@@ -657,90 +712,506 @@ class ArmoredTankGame {
       speed: 0,
       turretLocalYaw: 0,
       turretWorldYaw: yaw,
-      gunPitch: 0,
+      recoil: 0,
+      hp: cfg.maxHp,
+      maxHp: cfg.maxHp,
+      ammoType: vehicleId === 'mbt' ? 'HE' : 'AP',
+      reloadTimer: 0,
+      burstRemaining: 0,
+      burstTimer: 0,
+      selected: true,
+      order: null, // { type: 'move'|'attackMove'|'attack'|'breach', x, z, facing, target }
+      dead: false,
+      statusText: '待命设伏',
+    };
+    this._createUnitPlate(unit);
+    return unit;
+  }
+
+  _startMatch() {
+    this._clearEntities();
+    this.world.resetDestructibles();
+    this.input.reset();
+
+    // Deploy all 4 armored vehicles in a tactical wedge on 后湖大道 outside SE Entrance
+    const startFormation = [
+      ['mbt', 112, 169, 2.08],
+      ['ifv', 124, 177, 2.08],
+      ['afv6x6', 121, 159, 2.08],
+      ['afv8x8', 135, 169, 2.08],
+    ];
+    this.allies = startFormation.map(([vid, x, z, yaw], slot) => this._spawnAllyUnit(vid, slot, x, z, yaw));
+
+    // Position Defilade oblique RTS camera overlooking the platoon & 后湖大道
+    this.camTargetX = 94;
+    this.camTargetZ = 182;
+    this.camYaw = 0.56;
+    this.camZoom = this.isDesktop ? 82 : 96;
+    this.camPitchOffset = 0;
+
+    this.wave = 1;
+    this.kills = 0;
+    this.destructCount = 0;
+    this.waveClearTimer = 0;
+    this.repairCooldown = 0;
+    this.reinforceCharges = 0;
+    this.tacticalPaused = false;
+    this.attackMoveArmed = false;
+    this.directUnit = null;
+
+    this.state = 'playing';
+    this.el.garage.classList.add('hidden');
+    this.el.modal.classList.add('hidden');
+    this.el.hud.classList.remove('hidden');
+    this.el.tpBanner.classList.add('hidden');
+    this.el.directReticle.classList.add('hidden');
+    this.el.btnTacPause.classList.remove('active');
+    this.el.cmdDirect.classList.remove('active');
+    this.el.hudModeLabel.textContent = this.mode === 'wave' ? '波次' : '演练';
+
+    this._buildPlatoonCards();
+    this._syncSelectionVisuals();
+    this.sound.startAmbience();
+
+    if (this.mode === 'wave') {
+      this._spawnWave(1);
+    } else {
+      this.el.hudWave.textContent = '自由';
+      this._toast('自由演练：左键框选编队，右键行军/集火，右键拖拽指定正面装甲朝向！');
+      this._spawnEnemy('afv6x6', 18, 224, -1.05, true);
+      this._spawnEnemy('afv8x8', -48, 264, -1.05, true);
+      this._spawnEnemy('ifv', 48, 128, -2.5, true);
+    }
+  }
+
+  _buildPlatoonCards() {
+    this.el.platoonCards.innerHTML = '';
+    this.allies.forEach((u, idx) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'unit-card selected';
+      card.dataset.slot = String(idx);
+      card.innerHTML = `
+        <div class="uc-row1">
+          <span class="uc-hotkey">${idx + 1}</span>
+          <span class="uc-ammo" data-ammo>${u.ammoType}</span>
+        </div>
+        <div class="uc-name">${u.cfg.name}</div>
+        <div class="uc-hp-bar"><div class="uc-hp-fill" data-hp></div></div>
+        <div class="uc-status"><span data-st>待命</span><span data-hpt>${u.hp}</span></div>
+      `;
+      let lastTap = 0;
+      card.addEventListener('click', (e) => {
+        this.sound.unlock();
+        const unit = this.allies[idx];
+        if (!unit || unit.dead) return;
+        const now = performance.now();
+        if (now - lastTap < 320) {
+          this.camTargetX = unit.x;
+          this.camTargetZ = unit.z;
+        }
+        lastTap = now;
+        if (e.shiftKey) unit.selected = !unit.selected;
+        else this._selectOnly(unit);
+        this._syncSelectionVisuals();
+      });
+      this.el.platoonCards.appendChild(card);
+    });
+  }
+
+  _getSelectedAllies() {
+    return this.allies.filter((u) => !u.dead && u.selected);
+  }
+
+  _selectOnly(unit) {
+    for (const u of this.allies) u.selected = u === unit;
+    this._syncSelectionVisuals();
+  }
+
+  _selectAllAllies() {
+    for (const u of this.allies) {
+      if (!u.dead) u.selected = true;
+    }
+    this._syncSelectionVisuals();
+  }
+
+  _syncSelectionVisuals() {
+    const sel = this._getSelectedAllies();
+    for (const u of this.allies) {
+      if (u.dead) {
+        u.rig.ring.visible = false;
+        u.rig.chevron.visible = false;
+      } else {
+        u.rig.ring.visible = true;
+        u.rig.chevron.visible = true;
+        const col = u.selected ? 0x4ade80 : 0x38bdf8;
+        u.rig.ring.material.color.setHex(col);
+        u.rig.ring.material.opacity = u.selected ? 0.88 : 0.36;
+        u.rig.chevron.material.color.setHex(col);
+      }
+      const plate = this.unitPlates.get(u.id);
+      if (plate) {
+        plate.el.classList.toggle('selected', u.selected && !u.dead);
+        if (plate.tag) plate.tag.textContent = u.ammoType;
+      }
+      const card = this.el.platoonCards.children[u.slot];
+      if (card) {
+        card.classList.toggle('selected', u.selected && !u.dead);
+        card.classList.toggle('dead', u.dead);
+      }
+    }
+
+    // Show ammo type of primary selected unit on command card
+    if (sel.length > 0) {
+      const a = sel[0].ammoType;
+      this.el.cmdAmmoK.textContent = a;
+      this.el.cmdAmmoT.textContent = a === 'HE' ? '高爆破拆' : '穿甲弹';
+    }
+  }
+
+  _screenToGround(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(this.groundPlane, hit) ? hit : null;
+  }
+
+  _projectToScreen(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    if (v.z > 1) return null;
+    return {
+      x: (v.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+    };
+  }
+
+  _pickUnitAtScreen(clientX, clientY, list) {
+    let best = null;
+    let bestDist = 42;
+    for (const u of list) {
+      if (u.dead) continue;
+      const sp = this._projectToScreen(u.x, 1.5, u.z);
+      if (!sp) continue;
+      const d = Math.hypot(sp.x - clientX, sp.y - clientY);
+      if (d < bestDist) {
+        bestDist = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  _pickDestructibleAtScreen(clientX, clientY) {
+    let best = null;
+    let bestDist = 38;
+    for (const d of this.world.destructibles) {
+      if (d.destroyed) continue;
+      const sp = this._projectToScreen(d.x, 1.8, d.z);
+      if (!sp) continue;
+      const dist = Math.hypot(sp.x - clientX, sp.y - clientY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  _spawnOrderPing(x, z, color) {
+    const geo = new THREE.RingGeometry(1.2, 2.2, 24).rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, 0.34, z);
+    this.overlayGroup.add(mesh);
+    this.orderPings.push({ mesh, life: 0.65, maxLife: 0.65 });
+  }
+
+  _handleLeftClick(x, y, shift) {
+    const hitAlly = this._pickUnitAtScreen(x, y, this.allies);
+    if (hitAlly) {
+      if (shift) hitAlly.selected = !hitAlly.selected;
+      else this._selectOnly(hitAlly);
+      this._syncSelectionVisuals();
+    } else if (!shift) {
+      for (const u of this.allies) u.selected = false;
+      this._syncSelectionVisuals();
+    }
+  }
+
+  _handleBoxSelect(x1, y1, x2, y2, shift) {
+    let any = false;
+    if (!shift) {
+      for (const u of this.allies) u.selected = false;
+    }
+    for (const u of this.allies) {
+      if (u.dead) continue;
+      const sp = this._projectToScreen(u.x, 1.5, u.z);
+      if (sp && sp.x >= x1 && sp.x <= x2 && sp.y >= y1 && sp.y <= y2) {
+        u.selected = true;
+        any = true;
+      }
+    }
+    if (any) this._syncSelectionVisuals();
+  }
+
+  _handleContextOrder(clientX, clientY, forcedFacing) {
+    const sel = this._getSelectedAllies();
+    if (sel.length === 0) return;
+
+    // 1. Check enemy focus-fire click
+    const enemy = this._pickUnitAtScreen(clientX, clientY, this.enemies);
+    if (enemy) {
+      for (const u of sel) {
+        u.order = { type: 'attack', target: enemy };
+        u.statusText = '集火目标';
+      }
+      this._spawnOrderPing(enemy.x, enemy.z, 0xef4444);
+      this._toast(`下达集火指令：敌方 ${enemy.cfg.name}`);
+      return;
+    }
+
+    // 2. Check destructible breach click (SE Gate / Barricade / Retail Bay)
+    const dest = this._pickDestructibleAtScreen(clientX, clientY);
+    if (dest) {
+      for (const u of sel) {
+        u.ammoType = 'HE';
+        u.order = { type: 'breach', target: dest, x: dest.x, z: dest.z };
+        u.statusText = '高爆破拆';
+      }
+      this._syncSelectionVisuals();
+      this._spawnOrderPing(dest.x, dest.z, 0xf59e0b);
+      this._toast(`切换 HE 破拆目标：${dest.name}`);
+      return;
+    }
+
+    // 3. Move on ground
+    const pt = this._screenToGround(clientX, clientY);
+    if (pt) {
+      this._issueMoveFormation(pt.x, pt.z, forcedFacing, false);
+    }
+  }
+
+  _issueMoveFormation(tx, tz, facing, isAttackMove) {
+    const sel = this._getSelectedAllies();
+    if (sel.length === 0) return;
+
+    // Compute formation center & orientation (line abreast facing target/drag direction!)
+    const avgX = sel.reduce((s, u) => s + u.x, 0) / sel.length;
+    const avgZ = sel.reduce((s, u) => s + u.z, 0) / sel.length;
+    const moveYaw = facing !== null ? facing : Math.atan2(-(tx - avgX), -(tz - avgZ));
+    // Right vector perpendicular to forward (-sin, -cos) is (cos, -sin)
+    const rightX = Math.cos(moveYaw);
+    const rightZ = -Math.sin(moveYaw);
+    const spacing = 10.5;
+
+    sel.forEach((u, idx) => {
+      const offset = (idx - (sel.length - 1) / 2) * spacing;
+      const gx = tx + rightX * offset;
+      const gz = tz + rightZ * offset;
+      const resolved = this.world.resolveVehiclePosition(gx, gz, u.cfg.radius + 0.5);
+      u.order = {
+        type: isAttackMove ? 'attackMove' : 'move',
+        x: resolved.x,
+        z: resolved.z,
+        facing: facing !== null ? facing : moveYaw,
+      };
+      u.statusText = isAttackMove ? '攻击推进' : facing !== null ? '机动设伏' : '机动行军';
+    });
+
+    this._spawnOrderPing(tx, tz, isAttackMove ? 0xf59e0b : 0x4ade80);
+  }
+
+  _armAttackMove() {
+    if (this._getSelectedAllies().length === 0) return;
+    this.attackMoveArmed = !this.attackMoveArmed;
+    this.canvas.classList.toggle('attack-cursor', this.attackMoveArmed);
+    this.el.cmdAttackMove.classList.toggle('active', this.attackMoveArmed);
+    if (this.attackMoveArmed) this._toast('左键点击目标区域下达【攻击推进】指令');
+  }
+
+  _stopSelected() {
+    const sel = this._getSelectedAllies();
+    for (const u of sel) {
+      u.order = null;
+      u.statusText = '原地设伏';
+    }
+    if (sel.length > 0) this._toast('选中编队已原地停驻设伏');
+  }
+
+  _toggleSelectedAmmo() {
+    const sel = this._getSelectedAllies();
+    if (sel.length === 0) return;
+    const next = sel[0].ammoType === 'AP' ? 'HE' : 'AP';
+    for (const u of sel) u.ammoType = next;
+    this._syncSelectionVisuals();
+    this._toast(next === 'HE' ? '选中单位已切换：HE 高爆破拆弹' : '选中单位已切换：AP 穿甲弹');
+  }
+
+  _repairSelected() {
+    if (this.repairCooldown > 0) return;
+    const sel = this._getSelectedAllies();
+    const injured = sel.filter((u) => u.hp < u.maxHp);
+    if (injured.length === 0) {
+      this._toast('选中载具装甲完好，无需抢修');
+      return;
+    }
+    for (const u of injured) {
+      u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * 0.42));
+    }
+    this.repairCooldown = 18.0;
+    this._toast(`工程抢修完成：已恢复 ${injured.length} 辆载具装甲`, 'heal');
+  }
+
+  _callReinforcement() {
+    const deadSlot = this.allies.find((u) => u.dead);
+    if (!deadSlot) {
+      this._toast('我方 4 车编队满编，无需增援');
+      return;
+    }
+    if (this.mode === 'wave' && this.reinforceCharges <= 0) {
+      this._toast('击破当前敌军波次后将获得 1 次装甲增援额度');
+      return;
+    }
+    if (this.mode === 'wave') this.reinforceCharges--;
+
+    // Respawn on SE Houhu Avenue entry
+    this.scene.remove(deadSlot.rig.root);
+    this._removeUnitPlate(deadSlot.id);
+    const fresh = this._spawnAllyUnit(deadSlot.cfg.id, deadSlot.slot, 134, 166, 2.08);
+    this.allies[deadSlot.slot] = fresh;
+    this._buildPlatoonCards();
+    this._syncSelectionVisuals();
+    this._toast(`增援抵达：${fresh.cfg.name} 已重新加入编队！`, 'heal');
+  }
+
+  _toggleTacticalPause() {
+    if (this.state !== 'playing' || this.directUnit) return;
+    this.tacticalPaused = !this.tacticalPaused;
+    this.el.tpBanner.classList.toggle('hidden', !this.tacticalPaused);
+    this.el.btnTacPause.classList.toggle('active', this.tacticalPaused);
+    this.el.btnTacPause.textContent = this.tacticalPaused ? '▶ 恢复' : '⏸ 暂停';
+  }
+
+  _toggleDirectControl() {
+    if (this.state !== 'playing') return;
+    if (this.directUnit) {
+      // Return smoothly to Defilade RTS commander view centered on that unit
+      this.camTargetX = this.directUnit.x;
+      this.camTargetZ = this.directUnit.z;
+      this.directUnit = null;
+      this.el.directReticle.classList.add('hidden');
+      this.el.cmdDirect.classList.remove('active');
+      this.el.cmdDirectT.textContent = '接管驾驶';
+      this._toast('已返回 Defilade 战术指挥视角');
+      return;
+    }
+    const sel = this._getSelectedAllies();
+    const target = sel[0] || this.allies.find((u) => !u.dead);
+    if (!target) return;
+    if (this.tacticalPaused) this._toggleTacticalPause();
+    this._selectOnly(target);
+    this.directUnit = target;
+    this.directUnit.order = null;
+    this.el.directReticle.classList.remove('hidden');
+    this.el.cmdDirect.classList.add('active');
+    this.el.cmdDirectT.textContent = '返回指挥';
+    this._toast(`F5 直接接管：${target.cfg.name}（WASD 驾驶 · 鼠标转向炮塔 · 左键/空格开火）`);
+  }
+
+  _focusSelectedOrPlatoon() {
+    const sel = this._getSelectedAllies();
+    const pool = sel.length > 0 ? sel : this.allies.filter((u) => !u.dead);
+    if (pool.length === 0) return;
+    this.camTargetX = pool.reduce((s, u) => s + u.x, 0) / pool.length;
+    this.camTargetZ = pool.reduce((s, u) => s + u.z, 0) / pool.length;
+  }
+
+  _spawnWave(waveNum) {
+    this.wave = waveNum;
+    const roster =
+      waveNum === 1
+        ? ['afv6x6', 'afv8x8', 'afv6x6', 'ifv']
+        : waveNum === 2
+          ? ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'ifv']
+          : ['mbt', 'mbt', 'ifv', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['mbt'] : [])];
+
+    const candidates = [
+      [-18, 248],
+      [-76, 286],
+      [-136, 322],
+      [226, 114],
+      [304, 78],
+      [346, -18],
+      [54, 102],
+      [-42, 154],
+      [-114, 158],
+    ];
+
+    const alliesCenter = {
+      x: this.allies.reduce((s, u) => s + u.x, 0) / Math.max(1, this.allies.length),
+      z: this.allies.reduce((s, u) => s + u.z, 0) / Math.max(1, this.allies.length),
+    };
+
+    roster.forEach((vid, idx) => {
+      let chosen = candidates[idx % candidates.length];
+      for (let k = 0; k < candidates.length; k++) {
+        const c = candidates[(idx * 2 + k) % candidates.length];
+        if (Math.hypot(c[0] - alliesCenter.x, c[1] - alliesCenter.z) > 75 && this.world.isClearSpawn(c[0], c[1])) {
+          chosen = c;
+          break;
+        }
+      }
+      const yaw = Math.atan2(-(alliesCenter.x - chosen[0]), -(alliesCenter.z - chosen[1]));
+      this._spawnEnemy(vid, chosen[0] + (Math.random() - 0.5) * 8, chosen[1] + (Math.random() - 0.5) * 8, yaw, false);
+    });
+
+    this._toast(`第 ${waveNum} 波敌军装甲群已向后湖大道推进！（共 ${roster.length} 辆）`);
+  }
+
+  _spawnEnemy(vehicleId, x, z, yaw, passive = false) {
+    const cfg = getVehicleConfig(vehicleId);
+    const rig = this._cloneVehicleRig(vehicleId, 'enemy');
+    rig.root.position.set(x, 0.14, z);
+    rig.root.rotation.y = yaw;
+    this.scene.add(rig.root);
+
+    const hpScale = this.mode === 'free' ? 0.72 : 0.7 + (this.wave - 1) * 0.1;
+    const maxHp = Math.round(cfg.maxHp * hpScale);
+    const unit = {
+      id: `enemy_${Date.now()}_${Math.random()}`,
+      team: 'enemy',
+      cfg,
+      rig,
+      x,
+      z,
+      yaw,
+      speed: 0,
+      turretLocalYaw: 0,
+      turretWorldYaw: yaw,
       recoil: 0,
       hp: maxHp,
       maxHp,
-      reloadTimer: 1.8 + Math.random() * 1.8,
-      aimTimer: 0,
+      ammoType: 'AP',
+      reloadTimer: 1.5 + Math.random() * 1.8,
+      burstRemaining: 0,
+      burstTimer: 0,
       wpIndex: Math.floor(Math.random() * this.world.waypoints.length),
       strafeDir: Math.random() < 0.5 ? 1 : -1,
       passive,
       dead: false,
       deadTimer: 0,
-    });
+    };
+    this._createUnitPlate(unit);
+    this.enemies.push(unit);
   }
 
-  _toggleSniper() {
-    this._setSniper(!this.sniperMode);
-  }
-
-  _setSniper(flag) {
-    if (this.state !== 'playing') return;
-    this.sniperMode = Boolean(flag);
-    this.el.sniperOverlay.classList.toggle('hidden', !this.sniperMode);
-    this.el.sniperBtn.classList.toggle('active', this.sniperMode);
-  }
-
-  _toggleTargetLock() {
-    if (this.state !== 'playing') return;
-    if (this.lockedEnemy && !this.lockedEnemy.dead) {
-      this.lockedEnemy = null;
-      this.el.lockBtn.classList.remove('active');
-      this._toast('已解除目标锁定');
-      return;
-    }
-    // Lock nearest alive enemy
-    let best = null;
-    let bestDist = 260;
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const d = Math.hypot(e.x - this.player.x, e.z - this.player.z);
-      if (d < bestDist) {
-        bestDist = d;
-        best = e;
-      }
-    }
-    if (best) {
-      this.lockedEnemy = best;
-      this.el.lockBtn.classList.add('active');
-      this._toast(`已自动锁定：敌方 ${best.cfg.name} (${Math.round(bestDist)}m)`);
-    } else {
-      this._toast('附近暂无可锁定敌军');
-    }
-  }
-
-  _setAmmoType(type) {
-    this.ammoType = type;
-    this.el.ammoApBtn.classList.toggle('active', type === 'AP');
-    this.el.ammoHeBtn.classList.toggle('active', type === 'HE');
-  }
-
-  _useRepairKit() {
-    if (this.state !== 'playing' || !this.player || this.player.dead) return;
-    if (this.repairCooldown > 0) return;
-    if (this.player.hp >= this.player.maxHp) {
-      this._toast('车体装甲完好，无需维修');
-      return;
-    }
-    const heal = Math.round(this.player.maxHp * 0.42);
-    this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
-    this.repairCooldown = 18.0;
-    this._toast(`装甲应急抢修 +${heal} HP`, 'heal');
-  }
-
-  _tryPlayerFire() {
-    if (this.state !== 'playing' || !this.player || this.player.dead) return;
-    if (this.player.reloadTimer > 0 || this.player.burstRemaining > 0) return;
-
-    const cfg = this.player.cfg;
-    this.player.reloadTimer = cfg.reloadTime;
-    this.player.burstRemaining = cfg.burstCount;
-    this.player.burstTimer = 0;
-  }
-
-  _fireOneRound(shooter, isPlayer, ammoType) {
+  _fireOneRound(shooter, targetPos) {
     const cfg = shooter.cfg;
+    const ammoType = shooter.ammoType || 'AP';
     const muzzleWorld = new THREE.Vector3();
     if (shooter.rig.muzzleTip) {
       shooter.rig.muzzleTip.getWorldPosition(muzzleWorld);
@@ -748,29 +1219,26 @@ class ArmoredTankGame {
       muzzleWorld.set(shooter.x, 2.2, shooter.z);
     }
 
-    // Compute firing direction from turret world yaw + gun pitch
-    let dir;
-    if (isPlayer) {
-      dir = this.aimWorldPoint.clone().sub(muzzleWorld).normalize();
-      // Clamp extreme vertical angles
-      dir.y = clamp(dir.y, -0.22, 0.32);
-      dir.normalize();
+    const aim = targetPos.clone();
+    if (shooter.team === 'enemy') {
+      aim.x += (Math.random() - 0.5) * 3.4;
+      aim.z += (Math.random() - 0.5) * 3.4;
     } else {
-      const targetPos = new THREE.Vector3(this.player.x, 1.55, this.player.z);
-      // Slight realistic AI dispersion
-      targetPos.x += (Math.random() - 0.5) * 3.8;
-      targetPos.z += (Math.random() - 0.5) * 3.8;
-      dir = targetPos.sub(muzzleWorld).normalize();
+      aim.x += (Math.random() - 0.5) * 1.1;
+      aim.z += (Math.random() - 0.5) * 1.1;
     }
+
+    const dir = aim.sub(muzzleWorld).normalize();
+    dir.y = clamp(dir.y, -0.22, 0.28);
+    dir.normalize();
 
     const speed = ammoType === 'HE' ? cfg.shellSpeedHE : cfg.shellSpeedAP;
     const dmg = ammoType === 'HE' ? cfg.damageHE : cfg.damageAP;
-
-    // Bright tracer bolt mesh
     const isHeavy = cfg.id === 'mbt';
-    const boltGeo = new THREE.BoxGeometry(isHeavy ? 0.24 : 0.14, isHeavy ? 0.24 : 0.14, isHeavy ? 3.2 : 2.1);
+
+    const boltGeo = new THREE.BoxGeometry(isHeavy ? 0.28 : 0.16, isHeavy ? 0.28 : 0.16, isHeavy ? 3.5 : 2.2);
     const boltMat = new THREE.MeshBasicMaterial({
-      color: ammoType === 'HE' ? 0xff7b00 : isPlayer ? 0xfef08a : 0xff4d4d,
+      color: ammoType === 'HE' ? 0xff7b00 : shooter.team === 'ally' ? 0xfef08a : 0xff4d4d,
     });
     const mesh = new THREE.Mesh(boltGeo, boltMat);
     mesh.position.copy(muzzleWorld);
@@ -781,32 +1249,19 @@ class ArmoredTankGame {
       mesh,
       pos: muzzleWorld.clone(),
       vel: dir.clone().multiplyScalar(speed),
-      owner: isPlayer ? 'player' : 'enemy',
+      team: shooter.team,
       shooter,
       ammoType,
-      damage: isPlayer ? dmg : Math.round(dmg * 0.42),
+      damage: shooter.team === 'ally' ? dmg : Math.round(dmg * 0.48),
       splashRadius: ammoType === 'HE' ? cfg.splashRadius : 2.2,
       life: 2.8,
-      gravity: ammoType === 'HE' ? -7.5 : -2.2,
+      gravity: ammoType === 'HE' ? -7.0 : -1.8,
     });
 
-    // Visual recoil, pitch rock, muzzle flash & audio
     shooter.recoil = cfg.recoilDist;
-    if (isPlayer) {
-      shooter.chassisPitchVel -= cfg.pitchRock * 9;
-      this.cameraShake = Math.max(this.cameraShake, isHeavy ? 0.48 : 0.22);
-      if (navigator.vibrate) {
-        try {
-          navigator.vibrate(isHeavy ? 32 : 16);
-        } catch {
-          // iOS Safari ignores vibrate safely
-        }
-      }
-    }
-
     this.vfx.spawnMuzzleFlash(muzzleWorld, dir, isHeavy);
-    const dist = isPlayer ? 0 : Math.hypot(shooter.x - this.player.x, shooter.z - this.player.z);
-    this.sound.play(cfg.soundKey, { volume: isPlayer ? 1.0 : 0.85, distance: dist });
+    const distToCam = Math.hypot(shooter.x - this.camTargetX, shooter.z - this.camTargetZ);
+    this.sound.play(cfg.soundKey, { volume: shooter.team === 'ally' ? 0.95 : 0.78, distance: distToCam * 0.75 });
   }
 
   _damageDestructible(d, amount, impactPos, byRam = false) {
@@ -817,128 +1272,102 @@ class ArmoredTankGame {
       d.mesh.visible = false;
       this.destructCount++;
       const pos = impactPos || new THREE.Vector3(d.x, 1.4, d.z);
-      this.vfx.spawnExplosion(pos, 1.15, 'building');
+      this.vfx.spawnExplosion(pos, 1.2, 'building');
       this.vfx.spawnDebrisBurst(pos, d.debrisCount, d.color, byRam ? 12 : 16, [0.35, 1.05]);
-      const dist = Math.hypot(d.x - this.player.x, d.z - this.player.z);
-      this.sound.play(d.sound || 'building_hit_collapse', { volume: 1.0, distance: dist });
-      this.cameraShake = Math.max(this.cameraShake, dist < 35 ? 0.45 : 0.18);
-      if (byRam) {
-        this._toast(`强行撞毁：${d.name}！`);
-      }
+      const dist = Math.hypot(d.x - this.camTargetX, d.z - this.camTargetZ);
+      this.sound.play(d.sound || 'building_hit_collapse', { volume: 1.0, distance: dist * 0.75 });
+      this.cameraShake = Math.max(this.cameraShake, dist < 90 ? 0.4 : 0.15);
+      if (byRam) this._toast(`已破拆：${d.name}`);
     } else if (impactPos) {
       this.vfx.spawnDebrisBurst(impactPos, 4, d.color, 7, [0.22, 0.55]);
     }
   }
 
-  _damageEnemy(e, rawDmg, hitPos, ammoType) {
-    if (e.dead) return;
-    // Check frontal armor ricochet chance on AP rounds hitting heavy armor
-    const toAttacker = new THREE.Vector3(this.player.x - e.x, 0, this.player.z - e.z).normalize();
-    const enemyFwd = new THREE.Vector3(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
-    const frontDot = toAttacker.dot(enemyFwd);
+  _damageUnit(target, rawDmg, hitPos, ammoType, shooter) {
+    if (target.dead) return;
+
+    // Defilade Frontal Armor Check! Facing your front armor toward the shooter grants high ricochet & armor reduction!
+    let frontDot = 0;
+    if (shooter) {
+      const toShooter = new THREE.Vector3(shooter.x - target.x, 0, shooter.z - target.z).normalize();
+      const targetFwd = new THREE.Vector3(-Math.sin(target.yaw), 0, -Math.cos(target.yaw));
+      frontDot = toShooter.dot(targetFwd);
+    }
 
     let finalDmg = rawDmg;
     let outcome = 'hit';
 
-    if (ammoType === 'AP' && frontDot > 0.72 && e.cfg.armorFactor < 0.85 && Math.random() < 0.22) {
-      // Ricochet!
-      finalDmg = Math.round(rawDmg * 0.15);
+    if (ammoType === 'AP' && frontDot > 0.72 && target.cfg.armorFactor < 0.85 && Math.random() < 0.28) {
+      finalDmg = Math.round(rawDmg * 0.14);
       outcome = 'ricochet';
-    } else if (frontDot < -0.4) {
-      // Rear flank critical penetration!
-      finalDmg = Math.round(rawDmg * 1.35);
+    } else if (frontDot < -0.45) {
+      finalDmg = Math.round(rawDmg * 1.38);
       outcome = 'crit';
     } else if (frontDot > 0.5) {
-      finalDmg = Math.round(rawDmg * e.cfg.armorFactor);
+      finalDmg = Math.round(rawDmg * target.cfg.armorFactor);
     }
 
-    e.hp = Math.max(0, e.hp - finalDmg);
-    this._flashHitMarker();
+    target.hp = Math.max(0, target.hp - finalDmg);
+    const dist = Math.hypot(target.x - this.camTargetX, target.z - this.camTargetZ);
 
-    const dist = Math.hypot(e.x - this.player.x, e.z - this.player.z);
     if (outcome === 'ricochet') {
-      this.vfx.spawnRicochet(hitPos, toAttacker);
-      this.sound.play('ricochet_ping', { volume: 0.95, distance: dist * 0.6 });
-      this._toast(`跳弹! -${finalDmg}`);
+      const normal = new THREE.Vector3(-Math.sin(target.yaw), 0.3, -Math.cos(target.yaw)).normalize();
+      this.vfx.spawnRicochet(hitPos, normal);
+      this.sound.play('ricochet_ping', { volume: 0.9, distance: dist * 0.7 });
     } else {
-      this.vfx.spawnExplosion(hitPos, outcome === 'crit' ? 1.15 : 0.85, 'he');
-      this.sound.play('impact_armor_penetration', { volume: 0.95, distance: dist * 0.65 });
-      if (outcome === 'crit') this._toast(`侧后致命穿透! -${finalDmg}`);
+      this.vfx.spawnExplosion(hitPos, outcome === 'crit' ? 1.15 : 0.8, 'he');
+      this.sound.play('impact_armor_penetration', { volume: 0.85, distance: dist * 0.7 });
     }
 
-    if (e.hp <= 0) {
-      e.dead = true;
-      e.deadTimer = 18.0;
-      this.kills++;
-      if (this.lockedEnemy === e) {
-        this.lockedEnemy = null;
-        this.el.lockBtn.classList.remove('active');
-      }
-      if (e.rig.marker) e.rig.marker.visible = false;
-      // Darken wreck & tilt turret askew
-      e.rig.root.traverse((o) => {
+    if (target.hp <= 0) {
+      target.dead = true;
+      target.deadTimer = 18.0;
+      target.selected = false;
+      if (this.directUnit === target) this._toggleDirectControl();
+      target.rig.ring.visible = false;
+      target.rig.chevron.visible = false;
+      this._removeUnitPlate(target.id);
+
+      target.rig.root.traverse((o) => {
         if (o.isMesh && o.material) {
           const mats = Array.isArray(o.material) ? o.material : [o.material];
           mats.forEach((m) => m.color && m.color.multiplyScalar(0.32));
         }
       });
-      if (e.rig.turretPivot) {
-        e.rig.turretPivot.rotation.z = 0.18;
+      if (target.rig.turretPivot) target.rig.turretPivot.rotation.z = 0.2;
+
+      const wp = new THREE.Vector3(target.x, 1.4, target.z);
+      this.vfx.spawnExplosion(wp, 1.8, 'kill');
+      this.vfx.spawnDebrisBurst(wp, 14, 0x26292e, 14, [0.3, 0.85]);
+      this.vfx.addWreckSmoker(wp);
+      this.cameraShake = Math.max(this.cameraShake, dist < 110 ? 0.5 : 0.18);
+
+      if (target.team === 'enemy') {
+        this.kills++;
+        this._toast(`击毁敌方 ${target.cfg.name}！`, 'kill');
+        if (Math.random() < 0.5) {
+          this._spawnRepairPickup(target.x + (Math.random() - 0.5) * 4, target.z + (Math.random() - 0.5) * 4);
+        }
+      } else {
+        this._toast(`警报：我方 ${target.cfg.name} 被击毁！`, 'kill');
+        this._syncSelectionVisuals();
+        if (this.allies.every((a) => a.dead)) {
+          setTimeout(() => {
+            if (this.state === 'playing') this._openModal('gameover');
+          }, 1100);
+        }
       }
-      const wreckPos = new THREE.Vector3(e.x, 1.4, e.z);
-      this.vfx.spawnExplosion(wreckPos, 1.75, 'kill');
-      this.vfx.spawnDebrisBurst(wreckPos, 14, 0x26292e, 14, [0.3, 0.85]);
-      this.vfx.addWreckSmoker(wreckPos);
-      this.sound.play('impact_armor_penetration', { volume: 1.15, distance: dist * 0.5 });
-      this._toast(`击毁敌方 ${e.cfg.name}！`, 'kill');
-
-      // Spawn a glowing Repair Kit pickup 55% of the time (or always if player HP < 60%)
-      if (this.player.hp < this.player.maxHp * 0.65 || Math.random() < 0.55) {
-        this._spawnRepairPickup(e.x + (Math.random() - 0.5) * 4, e.z + (Math.random() - 0.5) * 4);
-      }
-    }
-  }
-
-  _damagePlayer(amount, shooter) {
-    if (!this.player || this.player.dead) return;
-    const dmg = Math.round(amount * this.player.cfg.armorFactor);
-    this.player.hp = Math.max(0, this.player.hp - dmg);
-    this.cameraShake = Math.max(this.cameraShake, 0.55);
-
-    // Directional red hit arc relative to camera heading
-    if (shooter) {
-      const worldAngle = Math.atan2(shooter.x - this.player.x, shooter.z - this.player.z);
-      // Camera looks along (-sin(camYaw), -cos(camYaw)), i.e. worldAngle = camYaw + PI
-      this.damageArcAngle = wrapAngle(this.camYaw - worldAngle);
-      this.damageArcTimer = 1.0;
-    }
-
-    this.sound.play('impact_armor_penetration', { volume: 0.9 });
-    if (this.player.hp <= 0) {
-      this.player.dead = true;
-      const p = new THREE.Vector3(this.player.x, 1.5, this.player.z);
-      this.vfx.spawnExplosion(p, 2.0, 'kill');
-      this.vfx.addWreckSmoker(p);
-      setTimeout(() => {
-        if (this.state === 'playing') this._openModal('gameover');
-      }, 1100);
     }
   }
 
   _spawnRepairPickup(x, z) {
-    const geo = new THREE.OctahedronGeometry(1.15, 0);
-    const mat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.2, 0),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80 }),
+    );
     mesh.position.set(x, 1.5, z);
     this.scene.add(mesh);
-    this.pickups.push({ x, z, mesh, life: 35 });
-  }
-
-  _flashHitMarker() {
-    this.el.reticleHit.classList.remove('flash');
-    void this.el.reticleHit.offsetWidth;
-    this.el.reticleHit.classList.add('flash');
-    setTimeout(() => this.el.reticleHit.classList.remove('flash'), 180);
+    this.pickups.push({ x, z, mesh, life: 40 });
   }
 
   _toast(text, kind = '') {
@@ -946,256 +1375,307 @@ class ArmoredTankGame {
     div.className = `toast-msg ${kind}`;
     div.textContent = text;
     this.el.toastLayer.appendChild(div);
-    setTimeout(() => div.remove(), 2250);
+    setTimeout(() => div.remove(), 2350);
   }
 
   _openModal(type) {
-    this.state = type;
+    this._modalType = type;
+    this.state = 'modal';
     this.input.reset();
-    this.input.releasePointerLock();
-    if (this.el.pcLockHint) this.el.pcLockHint.classList.add('hidden');
     this.el.modal.classList.remove('hidden');
     if (type === 'paused') {
-      this.el.modalKicker.textContent = 'TACTICAL PAUSE';
-      this.el.modalTitle.textContent = '战斗暂停';
-      this.el.modalPrimary.textContent = '继续战斗';
+      this.el.modalKicker.textContent = 'COMMAND MENU';
+      this.el.modalTitle.textContent = '战术指挥暂停';
+      this.el.modalPrimary.textContent = '继续指挥';
     } else {
-      this.el.modalKicker.textContent = 'VEHICLE DESTROYED';
-      this.el.modalTitle.textContent = '载具已被击毁';
-      this.el.modalPrimary.textContent = '再次挑战';
+      this.el.modalKicker.textContent = 'PLATOON LOST';
+      this.el.modalTitle.textContent = '我方编队全员战损';
+      this.el.modalPrimary.textContent = '重新部署编队';
     }
     this.el.modalStats.innerHTML = `
       <div class="modal-stat-box"><strong>${this.mode === 'wave' ? this.wave : '自由'}</strong><span>当前波次</span></div>
       <div class="modal-stat-box"><strong>${this.kills}</strong><span>击毁敌军</span></div>
-      <div class="modal-stat-box"><strong>${this.destructCount}</strong><span>破拆目标</span></div>
+      <div class="modal-stat-box"><strong>${this.destructCount}</strong><span>破拆掩体</span></div>
     `;
   }
 
-  _resumeGame() {
+  _resumeFromModal() {
     this.state = 'playing';
     this.el.modal.classList.add('hidden');
-    if (this.el.pcLockHint) {
-      this.el.pcLockHint.classList.toggle('hidden', !this.isDesktop || this.input.pointerLocked);
-    }
   }
 
   _returnToGarage() {
     this._clearEntities();
-    this.input.releasePointerLock();
-    if (this.el.pcLockHint) this.el.pcLockHint.classList.add('hidden');
     this.sound.stopAmbience();
     this.state = 'garage';
+    this.directUnit = null;
+    this.tacticalPaused = false;
     this.el.modal.classList.add('hidden');
     this.el.hud.classList.add('hidden');
-    this.el.reticle.classList.add('hidden');
-    this.el.sniperOverlay.classList.add('hidden');
-    this.el.portraitTip.classList.add('hidden');
+    this.el.tpBanner.classList.add('hidden');
+    this.el.directReticle.classList.add('hidden');
     this.el.garage.classList.remove('hidden');
-    this._updateGarageShowcase();
+    this._buildGarageShowcase();
   }
 
-  _updatePlayer(dt) {
-    const p = this.player;
-    if (!p || p.dead) return;
-    const cfg = p.cfg;
+  _findBestEnemyFor(unit, maxRange = 148) {
+    let best = null;
+    let bestScore = 1e9;
+    const foes = unit.team === 'ally' ? this.enemies : this.allies;
+    for (const f of foes) {
+      if (f.dead) continue;
+      const d = Math.hypot(f.x - unit.x, f.z - unit.z);
+      if (d > maxRange) continue;
+      if (!this.world.hasLineOfSight(unit.x, unit.z, f.x, f.z)) continue;
+      if (d < bestScore) {
+        bestScore = d;
+        best = f;
+      }
+    }
+    return best;
+  }
 
-    // 1. Hull Driving Physics
-    const { throttle, steer } = this.input.getDriveInput();
-    const targetSpeed = throttle >= 0 ? throttle * cfg.maxSpeed : throttle * cfg.reverseSpeed;
-    const prevSpeed = p.speed;
-    if (Math.abs(targetSpeed) > 0.05) {
-      const step = cfg.accel * dt;
-      if (p.speed < targetSpeed) p.speed = Math.min(targetSpeed, p.speed + step);
-      else p.speed = Math.max(targetSpeed, p.speed - step * 1.4);
-    } else {
-      // Smooth braking / rolling resistance
-      const decel = cfg.accel * 1.35 * dt;
-      if (Math.abs(p.speed) <= decel) p.speed = 0;
-      else p.speed -= Math.sign(p.speed) * decel;
+  _steerAndMoveUnit(unit, goalX, goalZ, desiredFacing, dt, speedScale = 1.0) {
+    const cfg = unit.cfg;
+    const dx = goalX - unit.x;
+    const dz = goalZ - unit.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist > 3.2) {
+      const targetYaw = Math.atan2(-dx, -dz);
+      const diff = wrapAngle(targetYaw - unit.yaw);
+      unit.yaw = wrapAngle(unit.yaw + clamp(diff, -cfg.turnRate * dt, cfg.turnRate * dt));
+      const desiredSpd = Math.abs(diff) < 0.7 ? cfg.maxSpeed * speedScale : cfg.maxSpeed * 0.25;
+      unit.speed += (desiredSpd - unit.speed) * Math.min(1, dt * 4.5);
+      const nx = unit.x - Math.sin(unit.yaw) * unit.speed * dt;
+      const nz = unit.z - Math.cos(unit.yaw) * unit.speed * dt;
+      const res = this.world.resolveVehiclePosition(nx, nz, cfg.radius);
+      unit.x = res.x;
+      unit.z = res.z;
+      return { arrived: false, hitWall: res.hitWall };
     }
 
-    // Braking / acceleration subtle chassis nose-dip
-    const accelDelta = (p.speed - prevSpeed) / Math.max(dt, 0.008);
-    p.chassisPitchVel += clamp(-accelDelta * 0.0012, -0.04, 0.04);
-
-    // Steering (invert when reversing so backing up feels intuitive like WoT Blitz)
-    const steerSign = p.speed < -0.6 ? -1 : 1;
-    p.yaw = wrapAngle(p.yaw - steer * steerSign * cfg.turnRate * dt);
-
-    // Forward vector for -Z forward vehicle: (-sin(yaw), 0, -cos(yaw))
-    const fwdX = -Math.sin(p.yaw);
-    const fwdZ = -Math.cos(p.yaw);
-    const nextX = p.x + fwdX * p.speed * dt;
-    const nextZ = p.z + fwdZ * p.speed * dt;
-
-    const resolved = this.world.resolveVehiclePosition(nextX, nextZ, cfg.radius);
-    if (resolved.hitWall) {
-      p.speed *= 0.55;
+    // Arrived at waypoint: smoothly align frontal armor to Defilade facing direction!
+    unit.speed *= Math.max(0, 1 - dt * 8);
+    if (desiredFacing !== null && desiredFacing !== undefined) {
+      const fDiff = wrapAngle(desiredFacing - unit.yaw);
+      if (Math.abs(fDiff) > 0.05) {
+        unit.yaw = wrapAngle(unit.yaw + clamp(fDiff, -cfg.turnRate * dt, cfg.turnRate * dt));
+        return { arrived: false, hitWall: false };
+      }
     }
-    p.x = resolved.x;
-    p.z = resolved.z;
+    return { arrived: true, hitWall: false };
+  }
 
-    // Vehicle-vs-Vehicle collision & ramming
-    for (const e of this.enemies) {
-      const dx = p.x - e.x;
-      const dz = p.z - e.z;
-      const minD = cfg.radius + e.cfg.radius;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 0.01 && dist < minD) {
-        const push = (minD - dist) * 0.55;
-        p.x += (dx / dist) * push;
-        p.z += (dz / dist) * push;
-        if (!e.dead) {
-          e.x -= (dx / dist) * push;
-          e.z -= (dz / dist) * push;
-          if (Math.abs(p.speed) > 9.5) {
-            this._damageEnemy(e, Math.round(cfg.mass * 2.2), new THREE.Vector3(e.x, 1.3, e.z), 'HE');
-            p.speed *= 0.4;
+  _updateAllies(dt) {
+    if (this.repairCooldown > 0) this.repairCooldown = Math.max(0, this.repairCooldown - dt);
+
+    for (const u of this.allies) {
+      if (u.dead) continue;
+      const cfg = u.cfg;
+
+      // Special case: F5 Direct Control unit
+      if (this.directUnit === u) {
+        const { throttle, steer, aimDx } = this.input.getDirectDriveInput();
+        const targetSpd = throttle >= 0 ? throttle * cfg.maxSpeed : throttle * cfg.reverseSpeed;
+        u.speed += (targetSpd - u.speed) * Math.min(1, dt * 5);
+        const steerSign = u.speed < -0.5 ? -1 : 1;
+        u.yaw = wrapAngle(u.yaw - steer * steerSign * cfg.turnRate * dt);
+        const res = this.world.resolveVehiclePosition(
+          u.x - Math.sin(u.yaw) * u.speed * dt,
+          u.z - Math.cos(u.yaw) * u.speed * dt,
+          cfg.radius,
+        );
+        u.x = res.x;
+        u.z = res.z;
+        u.turretLocalYaw = wrapAngle(u.turretLocalYaw - aimDx * 0.0045);
+        u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
+        u.statusText = '手动接管';
+
+        if (u.reloadTimer > 0) u.reloadTimer = Math.max(0, u.reloadTimer - dt);
+        if (u.burstRemaining > 0) {
+          u.burstTimer -= dt;
+          if (u.burstTimer <= 0) {
+            const aimPt = new THREE.Vector3(
+              u.x - Math.sin(u.turretWorldYaw) * 90,
+              1.6,
+              u.z - Math.cos(u.turretWorldYaw) * 90,
+            );
+            this._fireOneRound(u, aimPt);
+            u.burstRemaining--;
+            u.burstTimer = cfg.burstGap;
+          }
+        } else if (this.input.directFiring && u.reloadTimer <= 0) {
+          u.reloadTimer = cfg.reloadTime;
+          u.burstRemaining = cfg.burstCount;
+          u.burstTimer = 0;
+        }
+      } else {
+        // Autonomous Defilade Tactical AI per friendly unit
+        let combatTarget = null;
+        let breachTarget = null;
+
+        if (u.order?.type === 'attack') {
+          if (u.order.target && !u.order.target.dead) {
+            combatTarget = u.order.target;
+            const d = Math.hypot(combatTarget.x - u.x, combatTarget.z - u.z);
+            const hasLOS = d < 138 && this.world.hasLineOfSight(u.x, u.z, combatTarget.x, combatTarget.z);
+            if (!hasLOS || d > 115) {
+              this._steerAndMoveUnit(u, combatTarget.x, combatTarget.z, null, dt, 0.9);
+              u.statusText = '追击集火';
+            } else {
+              // Face frontal armor toward enemy!
+              const faceYaw = Math.atan2(-(combatTarget.x - u.x), -(combatTarget.z - u.z));
+              this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
+              u.statusText = '正面对射';
+            }
+          } else {
+            u.order = null;
+            u.statusText = '待命设伏';
+          }
+        } else if (u.order?.type === 'breach') {
+          if (u.order.target && !u.order.target.destroyed) {
+            breachTarget = u.order.target;
+            const d = Math.hypot(breachTarget.x - u.x, breachTarget.z - u.z);
+            if (d > 68) {
+              this._steerAndMoveUnit(u, breachTarget.x, breachTarget.z, null, dt, 0.92);
+            } else {
+              const faceYaw = Math.atan2(-(breachTarget.x - u.x), -(breachTarget.z - u.z));
+              this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
+            }
+            u.statusText = '破拆掩体';
+          } else {
+            u.order = null;
+            u.statusText = '破拆完成';
+          }
+        } else if (u.order?.type === 'move' || u.order?.type === 'attackMove') {
+          const autoEnemy = this._findBestEnemyFor(u, 140);
+          if (u.order.type === 'attackMove' && autoEnemy) {
+            combatTarget = autoEnemy;
+            const faceYaw = Math.atan2(-(autoEnemy.x - u.x), -(autoEnemy.z - u.z));
+            this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
+            u.statusText = '接敌交火';
+          } else {
+            const mv = this._steerAndMoveUnit(u, u.order.x, u.order.z, u.order.facing, dt, 0.95);
+            if (mv.arrived) {
+              u.order = null;
+              u.statusText = '阵地设伏';
+            }
+          }
+        } else {
+          u.speed *= Math.max(0, 1 - dt * 6);
+        }
+
+        // Independent turret auto-engagement (Defilade smart crew!)
+        if (!combatTarget && !breachTarget) {
+          combatTarget = this._findBestEnemyFor(u, 145);
+          if (combatTarget && !u.order) u.statusText = '自动交火';
+          else if (!u.order) u.statusText = '待命设伏';
+        }
+
+        const fireGoal = combatTarget
+          ? new THREE.Vector3(combatTarget.x, 1.5, combatTarget.z)
+          : breachTarget
+            ? new THREE.Vector3(breachTarget.x, 1.8, breachTarget.z)
+            : null;
+
+        if (fireGoal) {
+          const desiredWorld = Math.atan2(-(fireGoal.x - u.x), -(fireGoal.z - u.z));
+          const desiredLocal = wrapAngle(desiredWorld - u.yaw);
+          const diff = wrapAngle(desiredLocal - u.turretLocalYaw);
+          u.turretLocalYaw = wrapAngle(u.turretLocalYaw + clamp(diff, -cfg.turretRate * dt, cfg.turretRate * dt));
+          u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
+
+          if (u.reloadTimer <= 0 && u.burstRemaining <= 0 && Math.abs(diff) < 0.14) {
+            const dist = Math.hypot(fireGoal.x - u.x, fireGoal.z - u.z);
+            if (dist < 146 && (breachTarget || this.world.hasLineOfSight(u.x, u.z, fireGoal.x, fireGoal.z))) {
+              u.reloadTimer = cfg.reloadTime;
+              u.burstRemaining = cfg.burstCount;
+              u.burstTimer = 0;
+            }
+          }
+        } else {
+          // Align turret gently forward when idle
+          const diff = wrapAngle(-u.turretLocalYaw);
+          u.turretLocalYaw = wrapAngle(u.turretLocalYaw + clamp(diff, -cfg.turretRate * 0.6 * dt, cfg.turretRate * 0.6 * dt));
+          u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
+        }
+
+        if (u.reloadTimer > 0) u.reloadTimer = Math.max(0, u.reloadTimer - dt);
+        if (u.burstRemaining > 0) {
+          u.burstTimer -= dt;
+          if (u.burstTimer <= 0 && fireGoal) {
+            this._fireOneRound(u, fireGoal);
+            u.burstRemaining--;
+            u.burstTimer = cfg.burstGap;
+          } else if (!fireGoal) {
+            u.burstRemaining = 0;
           }
         }
       }
+
+      // Ram destructibles cleanly when moving
+      for (const d of this.world.destructibles) {
+        if (d.destroyed) continue;
+        const dist = Math.hypot(u.x - d.x, u.z - d.z);
+        if (dist < cfg.radius + d.radius * 0.72) {
+          if (Math.abs(u.speed) > 3.5 && cfg.mass >= d.ramMass * 0.7) {
+            this._damageDestructible(d, 999, new THREE.Vector3(d.x, 1.4, d.z), true);
+            u.speed *= 0.78;
+          } else {
+            const push = cfg.radius + d.radius * 0.72 - dist;
+            const ang = Math.atan2(u.z - d.z, u.x - d.x);
+            u.x += Math.cos(ang) * push;
+            u.z += Math.sin(ang) * push;
+          }
+        }
+      }
+
+      // Collect repair pickups
+      for (let i = this.pickups.length - 1; i >= 0; i--) {
+        const k = this.pickups[i];
+        if (Math.hypot(k.x - u.x, k.z - u.z) < cfg.radius + 3.5) {
+          const heal = Math.round(u.maxHp * 0.4);
+          u.hp = Math.min(u.maxHp, u.hp + heal);
+          this._toast(`${u.cfg.name} 拾取维修箱 +${heal} HP`, 'heal');
+          this.scene.remove(k.mesh);
+          k.mesh.geometry.dispose();
+          k.mesh.material.dispose();
+          this.pickups.splice(i, 1);
+        }
+      }
+
+      u.recoil = Math.max(0, u.recoil - dt * 1.6);
+      u.rig.root.position.set(u.x, 0.14, u.z);
+      u.rig.root.rotation.y = u.yaw;
+      if (u.rig.turretPivot) u.rig.turretPivot.rotation.y = u.turretLocalYaw;
+      if (u.rig.gunPivot) u.rig.gunPivot.position.z = u.rig.gunBaseZ + u.recoil;
     }
 
-    // Vehicle-vs-Destructible ramming (crush SE gate, guardrails, streetlamps!)
-    for (const d of this.world.destructibles) {
-      if (d.destroyed) continue;
-      const dx = p.x - d.x;
-      const dz = p.z - d.z;
-      const minD = cfg.radius + d.radius * 0.72;
-      const dist = Math.hypot(dx, dz);
-      if (dist < minD) {
-        if (Math.abs(p.speed) > 4.2 && cfg.mass >= d.ramMass * 0.7) {
-          this._damageDestructible(d, 999, new THREE.Vector3(d.x, 1.4, d.z), true);
-          p.speed *= 0.78;
-        } else {
-          const push = minD - dist;
-          p.x += (dx / Math.max(dist, 0.01)) * push;
-          p.z += (dz / Math.max(dist, 0.01)) * push;
-          p.speed *= 0.4;
+    // Soft separation between all living vehicles
+    const allUnits = [...this.allies, ...this.enemies].filter((u) => !u.dead);
+    for (let i = 0; i < allUnits.length; i++) {
+      for (let j = i + 1; j < allUnits.length; j++) {
+        const a = allUnits[i];
+        const b = allUnits[j];
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const minD = a.cfg.radius + b.cfg.radius + 0.6;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.01 && dist < minD) {
+          const push = (minD - dist) * 0.45;
+          a.x += (dx / dist) * push;
+          a.z += (dz / dist) * push;
+          b.x -= (dx / dist) * push;
+          b.z -= (dz / dist) * push;
         }
       }
     }
-
-    // 2. Camera Aiming & Auto-Lock
-    const { dx, dy } = this.input.consumeAimDelta(dt);
-    const sens = this.sniperMode ? 0.0022 : 0.0056;
-    if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
-      this.camYaw = wrapAngle(this.camYaw - dx * sens);
-      this.camPitch = clamp(this.camPitch + dy * sens * 0.85, -0.05, 0.56);
-    }
-
-    // Auto-lock target tracking
-    if (this.lockedEnemy) {
-      if (this.lockedEnemy.dead) {
-        this.lockedEnemy = null;
-        this.el.lockBtn.classList.remove('active');
-      } else {
-        const targetYaw = Math.atan2(-(this.lockedEnemy.x - p.x), -(this.lockedEnemy.z - p.z));
-        const diff = wrapAngle(targetYaw - this.camYaw);
-        this.camYaw = wrapAngle(this.camYaw + diff * Math.min(1, dt * 7.5));
-      }
-    }
-
-    // Compute world aim point along camera forward ray
-    const aimDist = 140;
-    const camFwd = new THREE.Vector3(
-      -Math.sin(this.camYaw) * Math.cos(this.camPitch * 0.45),
-      -Math.sin(this.camPitch * 0.45) + 0.03,
-      -Math.cos(this.camYaw) * Math.cos(this.camPitch * 0.45),
-    ).normalize();
-    this.aimWorldPoint.set(p.x, 2.1, p.z).addScaledVector(camFwd, aimDist);
-
-    // Soft aim-assist magnetism when crosshair is near an enemy (makes iPhone shooting feel GREAT!)
-    let hoveredEnemy = null;
-    let bestAngle = this.sniperMode ? 0.075 : 0.115;
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const toE = new THREE.Vector3(e.x - p.x, 1.5 - 2.1, e.z - p.z);
-      const dist = toE.length();
-      if (dist > 260) continue;
-      const ang = Math.acos(clamp(toE.normalize().dot(camFwd), -1, 1));
-      if (ang < bestAngle) {
-        bestAngle = ang;
-        hoveredEnemy = e;
-      }
-    }
-    if (hoveredEnemy) {
-      this.aimWorldPoint.set(hoveredEnemy.x, 1.55, hoveredEnemy.z);
-    }
-    this._hoveredEnemy = hoveredEnemy;
-
-    // 3. Turret Slew & Gun Recoil Spring
-    const desiredWorldYaw = Math.atan2(-(this.aimWorldPoint.x - p.x), -(this.aimWorldPoint.z - p.z));
-    const desiredLocalYaw = wrapAngle(desiredWorldYaw - p.yaw);
-    const yawDiff = wrapAngle(desiredLocalYaw - p.turretLocalYaw);
-    const maxStep = cfg.turretRate * dt;
-    p.turretLocalYaw = wrapAngle(p.turretLocalYaw + clamp(yawDiff, -maxStep, maxStep));
-    p.turretWorldYaw = wrapAngle(p.yaw + p.turretLocalYaw);
-
-    // Gun pitch & recoil decay
-    p.recoil = Math.max(0, p.recoil - dt * 1.65);
-    // Damped spring for chassis pitch
-    p.chassisPitchVel += (-p.chassisPitch * 38 - p.chassisPitchVel * 8.5) * dt;
-    p.chassisPitch = clamp(p.chassisPitch + p.chassisPitchVel * dt, -0.06, 0.06);
-
-    // Apply transforms to GLB rig
-    p.rig.root.position.set(p.x, 0.14, p.z);
-    p.rig.root.rotation.set(p.chassisPitch, p.yaw, 0, 'YXZ');
-    if (p.rig.turretPivot) {
-      p.rig.turretPivot.rotation.y = p.turretLocalYaw;
-    }
-    if (p.rig.gunPivot) {
-      p.rig.gunPivot.position.z = p.rig.gunBaseZ + p.recoil;
-      const horizDist = Math.max(8, Math.hypot(this.aimWorldPoint.x - p.x, this.aimWorldPoint.z - p.z));
-      const targetPitch = clamp(Math.atan2(this.aimWorldPoint.y - 2.1, horizDist), -0.14, 0.26);
-      p.gunPitch += (targetPitch - p.gunPitch) * Math.min(1, dt * 8);
-      p.rig.gunPivot.rotation.x = p.gunPitch;
-    }
-
-    // 4. Reload, Burst Fire & Auto-Fire while button held
-    if (p.reloadTimer > 0) p.reloadTimer = Math.max(0, p.reloadTimer - dt);
-    if (this.repairCooldown > 0) this.repairCooldown = Math.max(0, this.repairCooldown - dt);
-
-    if (p.burstRemaining > 0) {
-      p.burstTimer -= dt;
-      if (p.burstTimer <= 0) {
-        this._fireOneRound(p, true, this.ammoType);
-        p.burstRemaining--;
-        p.burstTimer = cfg.burstGap;
-      }
-    } else if (this.input.firing && p.reloadTimer <= 0) {
-      this._tryPlayerFire();
-    }
-
-    // 5. Repair Pickup collection
-    for (let i = this.pickups.length - 1; i >= 0; i--) {
-      const k = this.pickups[i];
-      k.life -= dt;
-      k.mesh.rotation.y += dt * 2.4;
-      k.mesh.position.y = 1.4 + Math.sin(performance.now() * 0.005) * 0.35;
-      const dist = Math.hypot(k.x - p.x, k.z - p.z);
-      if (dist < cfg.radius + 2.5 || k.life <= 0) {
-        if (dist < cfg.radius + 2.5) {
-          const heal = Math.round(p.maxHp * 0.35);
-          p.hp = Math.min(p.maxHp, p.hp + heal);
-          this._toast(`拾取战地维修箱 +${heal} HP`, 'heal');
-        }
-        this.scene.remove(k.mesh);
-        k.mesh.geometry.dispose();
-        k.mesh.material.dispose();
-        this.pickups.splice(i, 1);
-      }
-    }
-
-    // Engine hum intensity
-    this.sound.setEngineIntensity(Math.abs(p.speed) / cfg.maxSpeed);
   }
 
   _updateEnemies(dt) {
-    const p = this.player;
-    if (!p) return;
-
-    let aliveCount = 0;
+    let aliveEnemies = 0;
+    const aliveAllies = this.allies.filter((a) => !a.dead);
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -1207,100 +1687,84 @@ class ArmoredTankGame {
         }
         continue;
       }
-      aliveCount++;
+      aliveEnemies++;
 
-      const dx = p.x - e.x;
-      const dz = p.z - e.z;
-      const distToPlayer = Math.hypot(dx, dz);
-      const hasLOS = distToPlayer < 175 && this.world.hasLineOfSight(e.x, e.z, p.x, p.z);
+      // Pick nearest living ally
+      let targetAlly = null;
+      let bestDist = 1e9;
+      for (const a of aliveAllies) {
+        const d = Math.hypot(a.x - e.x, a.z - e.z);
+        if (d < bestDist) {
+          bestDist = d;
+          targetAlly = a;
+        }
+      }
 
-      // Movement AI
-      if (!e.passive) {
-        let goalX, goalZ;
-        if (distToPlayer > 72 || !hasLOS) {
-          // Advance toward player via nearest open road waypoint when blocked
+      if (targetAlly) {
+        const hasLOS = bestDist < 145 && this.world.hasLineOfSight(e.x, e.z, targetAlly.x, targetAlly.z);
+        if (!e.passive) {
+          let gx = targetAlly.x;
+          let gz = targetAlly.z;
           if (!hasLOS) {
             const wp = this.world.waypoints[e.wpIndex];
-            goalX = wp.x;
-            goalZ = wp.z;
-            if (Math.hypot(goalX - e.x, goalZ - e.z) < 16) {
-              // Pick next waypoint closer to player
+            gx = wp.x;
+            gz = wp.z;
+            if (Math.hypot(gx - e.x, gz - e.z) < 16) {
               let bestWp = (e.wpIndex + 1) % this.world.waypoints.length;
               let bestScore = 1e9;
               this.world.waypoints.forEach((w, idx) => {
                 if (idx === e.wpIndex) return;
-                const dFromE = Math.hypot(w.x - e.x, w.z - e.z);
-                const dToP = Math.hypot(w.x - p.x, w.z - p.z);
-                if (dFromE < 150 && dToP < bestScore) {
-                  bestScore = dToP;
+                const dE = Math.hypot(w.x - e.x, w.z - e.z);
+                const dA = Math.hypot(w.x - targetAlly.x, w.z - targetAlly.z);
+                if (dE < 155 && dA < bestScore) {
+                  bestScore = dA;
                   bestWp = idx;
                 }
               });
               e.wpIndex = bestWp;
             }
+            const mv = this._steerAndMoveUnit(e, gx, gz, null, dt, 0.56);
+            if (mv.hitWall) e.wpIndex = (e.wpIndex + 1) % this.world.waypoints.length;
+          } else if (bestDist > 85) {
+            this._steerAndMoveUnit(e, targetAlly.x, targetAlly.z, null, dt, 0.52);
           } else {
-            goalX = p.x;
-            goalZ = p.z;
+            // Stop & face frontal armor toward player unit!
+            const faceYaw = Math.atan2(-(targetAlly.x - e.x), -(targetAlly.z - e.z));
+            this._steerAndMoveUnit(e, e.x, e.z, faceYaw, dt, 0.35);
           }
-        } else if (distToPlayer < 36) {
-          // Back off / flank slightly so enemies don't clump on top of player
-          const flankAng = Math.atan2(dz, dx) + e.strafeDir * 1.25;
-          goalX = e.x + Math.cos(flankAng) * 28;
-          goalZ = e.z + Math.sin(flankAng) * 28;
-        } else {
-          // Tactical circle-strafe at optimal engagement distance (45-70m)
-          const flankAng = Math.atan2(dz, dx) + e.strafeDir * 1.45;
-          goalX = e.x + Math.cos(flankAng) * 25;
-          goalZ = e.z + Math.sin(flankAng) * 25;
         }
 
-        const desiredYaw = Math.atan2(-(goalX - e.x), -(goalZ - e.z));
-        const yawDiff = wrapAngle(desiredYaw - e.yaw);
-        e.yaw = wrapAngle(e.yaw + clamp(yawDiff, -e.cfg.turnRate * 0.72 * dt, e.cfg.turnRate * 0.72 * dt));
+        const desiredWorld = Math.atan2(-(targetAlly.x - e.x), -(targetAlly.z - e.z));
+        const desiredLocal = wrapAngle(desiredWorld - e.yaw);
+        const diff = wrapAngle(desiredLocal - e.turretLocalYaw);
+        e.turretLocalYaw = wrapAngle(e.turretLocalYaw + clamp(diff, -e.cfg.turretRate * 0.65 * dt, e.cfg.turretRate * 0.65 * dt));
+        e.turretWorldYaw = wrapAngle(e.yaw + e.turretLocalYaw);
 
-        const desiredSpd = Math.abs(yawDiff) < 0.85 ? e.cfg.maxSpeed * 0.56 : e.cfg.maxSpeed * 0.22;
-        e.speed += (desiredSpd - e.speed) * Math.min(1, dt * 3);
-
-        const nx = e.x - Math.sin(e.yaw) * e.speed * dt;
-        const nz = e.z - Math.cos(e.yaw) * e.speed * dt;
-        const res = this.world.resolveVehiclePosition(nx, nz, e.cfg.radius);
-        if (res.hitWall) {
-          e.strafeDir *= -1;
-          e.wpIndex = (e.wpIndex + 1) % this.world.waypoints.length;
+        if (!e.passive) {
+          e.reloadTimer -= dt;
+          if (hasLOS && bestDist < 142 && Math.abs(diff) < 0.16 && e.reloadTimer <= 0) {
+            this._fireOneRound(e, new THREE.Vector3(targetAlly.x, 1.5, targetAlly.z));
+            e.reloadTimer = e.cfg.reloadTime * (1.28 + Math.random() * 0.5);
+          }
         }
-        e.x = res.x;
-        e.z = res.z;
       }
-
-      // Enemy Turret tracking & firing
-      const targetWorldYaw = Math.atan2(-dx, -dz);
-      const targetLocal = wrapAngle(targetWorldYaw - e.yaw);
-      const tDiff = wrapAngle(targetLocal - e.turretLocalYaw);
-      e.turretLocalYaw = wrapAngle(e.turretLocalYaw + clamp(tDiff, -e.cfg.turretRate * 0.65 * dt, e.cfg.turretRate * 0.65 * dt));
-      e.turretWorldYaw = wrapAngle(e.yaw + e.turretLocalYaw);
 
       e.recoil = Math.max(0, e.recoil - dt * 1.4);
       e.rig.root.position.set(e.x, 0.14, e.z);
       e.rig.root.rotation.y = e.yaw;
       if (e.rig.turretPivot) e.rig.turretPivot.rotation.y = e.turretLocalYaw;
       if (e.rig.gunPivot) e.rig.gunPivot.position.z = e.rig.gunBaseZ + e.recoil;
-
-      if (!e.passive && !p.dead) {
-        e.reloadTimer -= dt;
-        if (hasLOS && distToPlayer < 155 && Math.abs(tDiff) < 0.14 && e.reloadTimer <= 0) {
-          this._fireOneRound(e, false, 'AP');
-          e.reloadTimer = e.cfg.reloadTime * (1.25 + Math.random() * 0.55);
-        }
-      }
     }
 
-    // Wave progression
-    if (this.mode === 'wave' && aliveCount === 0 && !p.dead) {
+    // Wave progression & reinforcement unlock
+    if (this.mode === 'wave' && aliveEnemies === 0 && aliveAllies.length > 0) {
       if (this.waveClearTimer <= 0) {
-        this.waveClearTimer = 3.2;
-        this._toast(`第 ${this.wave} 波敌军全歼！准备迎接下一波...`, 'heal');
-        // Partial wave-clear repair bonus
-        p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.25));
+        this.waveClearTimer = 3.5;
+        this.reinforceCharges++;
+        for (const a of aliveAllies) {
+          a.hp = Math.min(a.maxHp, a.hp + Math.round(a.maxHp * 0.25));
+        }
+        this._toast(`第 ${this.wave} 波敌军全歼！编队获 25% 抢修与 1 次增援额度`, 'heal');
       } else {
         this.waveClearTimer -= dt;
         if (this.waveClearTimer <= 0) {
@@ -1325,24 +1789,21 @@ class ArmoredTankGame {
       pr.mesh.position.copy(pr.pos);
       pr.mesh.lookAt(pr.pos.clone().add(pr.vel));
 
-      // Sub-step check so fast 145 m/s shells never tunnel through vehicles or walls
       let hit = false;
       const steps = 3;
       for (let s = 1; s <= steps; s++) {
         const sp = prevPos.clone().lerp(pr.pos, s / steps);
 
-        // 1. Ground impact
         if (sp.y <= 0.16) {
           this._explodeProjectile(pr, new THREE.Vector3(sp.x, 0.2, sp.z), 'ground');
           hit = true;
           break;
         }
 
-        // 2. Destructible urban props
         for (const d of this.world.destructibles) {
           if (d.destroyed) continue;
           if (sp.y < 5.8 && Math.hypot(sp.x - d.x, sp.z - d.z) < d.radius + 0.6) {
-            this._damageDestructible(d, pr.ammoType === 'HE' ? pr.damage * 1.4 : pr.damage * 0.7, sp, false);
+            this._damageDestructible(d, pr.ammoType === 'HE' ? pr.damage * 1.45 : pr.damage * 0.7, sp, false);
             this._explodeProjectile(pr, sp, 'building');
             hit = true;
             break;
@@ -1350,28 +1811,18 @@ class ArmoredTankGame {
         }
         if (hit) break;
 
-        // 3. Static Tong'an Jiayuan buildings (hard cover!)
         if (this.world.hitsBuilding(sp.x, sp.y, sp.z, 0.15)) {
           this._explodeProjectile(pr, sp, 'building');
           hit = true;
           break;
         }
 
-        // 4. Vehicle hits
-        if (pr.owner === 'player') {
-          for (const e of this.enemies) {
-            if (e.dead) continue;
-            if (sp.y < 3.6 && Math.hypot(sp.x - e.x, sp.z - e.z) < e.cfg.radius + 0.65) {
-              this._damageEnemy(e, pr.damage, sp, pr.ammoType);
-              this._applySplash(pr, sp);
-              hit = true;
-              break;
-            }
-          }
-        } else if (this.player && !this.player.dead) {
-          if (sp.y < 3.6 && Math.hypot(sp.x - this.player.x, sp.z - this.player.z) < this.player.cfg.radius + 0.5) {
-            this._damagePlayer(pr.damage, pr.shooter);
-            this.vfx.spawnExplosion(sp, 0.9, 'he');
+        const targets = pr.team === 'ally' ? this.enemies : this.allies;
+        for (const t of targets) {
+          if (t.dead) continue;
+          if (sp.y < 3.6 && Math.hypot(sp.x - t.x, sp.z - t.z) < t.cfg.radius + 0.65) {
+            this._damageUnit(t, pr.damage, sp, pr.ammoType, pr.shooter);
+            this._applySplash(pr, sp);
             hit = true;
             break;
           }
@@ -1379,15 +1830,12 @@ class ArmoredTankGame {
         if (hit) break;
       }
 
-      if (hit) {
-        this._removeProjectile(i);
-      }
+      if (hit) this._removeProjectile(i);
     }
   }
 
   _applySplash(pr, pos) {
     if (pr.ammoType !== 'HE') return;
-    // HE splash damages nearby destructibles & enemies
     for (const d of this.world.destructibles) {
       if (d.destroyed) continue;
       const dist = Math.hypot(d.x - pos.x, d.z - pos.z);
@@ -1395,13 +1843,12 @@ class ArmoredTankGame {
         this._damageDestructible(d, pr.damage * (1 - dist / (pr.splashRadius + d.radius + 2)), pos, false);
       }
     }
-    if (pr.owner === 'player') {
-      for (const e of this.enemies) {
-        if (e.dead) continue;
-        const dist = Math.hypot(e.x - pos.x, e.z - pos.z);
-        if (dist > e.cfg.radius + 0.7 && dist < pr.splashRadius) {
-          this._damageEnemy(e, Math.round(pr.damage * 0.45 * (1 - dist / pr.splashRadius)), pos, 'HE');
-        }
+    const targets = pr.team === 'ally' ? this.enemies : this.allies;
+    for (const t of targets) {
+      if (t.dead) continue;
+      const dist = Math.hypot(t.x - pos.x, t.z - pos.z);
+      if (dist > t.cfg.radius + 0.7 && dist < pr.splashRadius) {
+        this._damageUnit(t, Math.round(pr.damage * 0.45 * (1 - dist / pr.splashRadius)), pos, 'HE', pr.shooter);
       }
     }
   }
@@ -1412,10 +1859,10 @@ class ArmoredTankGame {
     if (surface === 'building') {
       this.vfx.spawnDebrisBurst(pos, pr.ammoType === 'HE' ? 8 : 4, 0xc4b8a6, 9, [0.22, 0.55]);
     }
-    const dist = this.player ? Math.hypot(pos.x - this.player.x, pos.z - this.player.z) : 0;
+    const dist = Math.hypot(pos.x - this.camTargetX, pos.z - this.camTargetZ);
     this.sound.play(surface === 'building' ? 'building_hit_collapse' : 'impact_ground_he', {
-      volume: pr.ammoType === 'HE' ? 0.9 : 0.65,
-      distance: dist,
+      volume: pr.ammoType === 'HE' ? 0.9 : 0.6,
+      distance: dist * 0.75,
     });
     this._applySplash(pr, pos);
   }
@@ -1429,133 +1876,209 @@ class ArmoredTankGame {
   }
 
   _updateCamera(dt) {
-    if (this.state === 'garage' && this.garageShowcase) {
-      this.garageOrbit += dt * 0.28;
-      const cx = 116;
-      const cz = 168;
-      const r = 11.2;
-      this.camera.fov = 46;
+    if (this.state === 'garage') {
+      this.garageOrbit += dt * 0.16;
+      const cx = 118;
+      const cz = 171;
+      const r = 46;
+      this.camera.fov = 44;
       this.camera.updateProjectionMatrix();
-      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, 4.3, cz + Math.sin(this.garageOrbit) * r);
-      this.camera.lookAt(cx, 1.85, cz);
+      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, 34, cz + Math.sin(this.garageOrbit) * r);
+      this.camera.lookAt(cx, 1.5, cz);
       this.sun.target.position.set(cx, 0, cz);
-      this.sun.position.set(cx + 85, 140, cz + 70);
+      this.sun.position.set(cx + 95, 165, cz + 80);
       return;
     }
 
-    const p = this.player;
-    if (!p) return;
-
     this.cameraShake = Math.max(0, this.cameraShake - dt * 1.9);
-    const sx = (Math.random() - 0.5) * this.cameraShake * 0.7;
-    const sy = (Math.random() - 0.5) * this.cameraShake * 0.5;
+    const sx = (Math.random() - 0.5) * this.cameraShake * 0.9;
+    const sy = (Math.random() - 0.5) * this.cameraShake * 0.6;
 
-    const targetFov = this.sniperMode ? 19 : 58;
-    if (Math.abs(this.camera.fov - targetFov) > 0.2) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 14);
+    // F5 Direct Control 3rd-person camera
+    if (this.directUnit && !this.directUnit.dead) {
+      const u = this.directUnit;
+      const yaw = u.turretWorldYaw;
+      this.camera.fov = 56;
       this.camera.updateProjectionMatrix();
+      const camX = u.x + Math.sin(yaw) * 14.2;
+      const camZ = u.z + Math.cos(yaw) * 14.2;
+      this.camera.position.set(camX + sx, 5.4 + sy, camZ);
+      this.camera.lookAt(u.x - Math.sin(yaw) * 20, 2.2, u.z - Math.cos(yaw) * 20);
+      this.camTargetX = u.x;
+      this.camTargetZ = u.z;
+      this.sun.target.position.set(u.x, 0, u.z);
+      this.sun.position.set(u.x + 95, 165, u.z + 80);
+      return;
     }
 
-    if (this.sniperMode) {
-      // Gunner optical sight camera mounted just above gun mantlet
-      const eyeX = p.x - Math.sin(p.turretWorldYaw) * 1.3;
-      const eyeZ = p.z - Math.cos(p.turretWorldYaw) * 1.3;
-      this.camera.position.set(eyeX + sx * 0.3, 2.55 + sy * 0.3, eyeZ);
-      this.camera.lookAt(this.aimWorldPoint);
-    } else {
-      // 3rd-person WoT-style tactical chase camera slightly above turret roof
-      const dist = 13.8;
-      const height = 4.6 + Math.sin(this.camPitch) * 7.2;
-      const horiz = Math.cos(this.camPitch * 0.65) * dist;
-      const camX = p.x + Math.sin(this.camYaw) * horiz;
-      const camZ = p.z + Math.cos(this.camYaw) * horiz;
-      this.camera.position.set(camX + sx, Math.max(2.6, height + sy), camZ);
-      const lookX = p.x - Math.sin(this.camYaw) * 14;
-      const lookZ = p.z - Math.cos(this.camYaw) * 14;
-      this.camera.lookAt(lookX, 2.35 - this.camPitch * 2.4, lookZ);
+    // Defilade Oblique Top-Down RTS Camera (works even during Tactical Pause!)
+    const { x: panX, z: panZ, rot } = this.input.getCameraPanKeys();
+    if (rot !== 0) {
+      this.camYaw = wrapAngle(this.camYaw + rot * 1.55 * dt);
+    }
+    if (panX !== 0 || panZ !== 0) {
+      const len = Math.hypot(panX, panZ);
+      const nx = panX / len;
+      const nz = panZ / len;
+      const panSpeed = (28 + this.camZoom * 0.72) * dt;
+      const cos = Math.cos(this.camYaw);
+      const sin = Math.sin(this.camYaw);
+      this.camTargetX = clamp(this.camTargetX + (nx * cos + nz * sin) * panSpeed, -230, 370);
+      this.camTargetZ = clamp(this.camTargetZ + (-nx * sin + nz * cos) * panSpeed, -260, 320);
     }
 
-    // Keep shadow frustum centered around player for crisp shadows everywhere in Tong'an Jiayuan!
-    this.sun.target.position.set(p.x, 0, p.z);
-    this.sun.position.set(p.x + 80, 145, p.z + 65);
+    // Dynamic pitch: steeper when zoomed out (macro view), lower oblique when zoomed in close!
+    const zoomT = (this.camZoom - 24) / (235 - 24);
+    const basePitch = 0.62 + zoomT * 0.50; // ~35 deg close -> ~64 deg macro
+    const pitch = clamp(basePitch + this.camPitchOffset, 0.36, 1.32);
+
+    const horiz = Math.cos(pitch) * this.camZoom;
+    const height = Math.sin(pitch) * this.camZoom;
+    const camX = this.camTargetX + Math.sin(this.camYaw) * horiz;
+    const camZ = this.camTargetZ + Math.cos(this.camYaw) * horiz;
+
+    this.camera.fov = 46;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(camX + sx, Math.max(8, height + sy), camZ);
+    this.camera.lookAt(this.camTargetX, 1.0, this.camTargetZ);
+
+    this.sun.target.position.set(this.camTargetX, 0, this.camTargetZ);
+    this.sun.position.set(this.camTargetX + 100, 190, this.camTargetZ + 85);
   }
 
-  _updateHudStatic() {
-    if (!this.player) return;
+  _updateTacticalVisuals(dt) {
+    // 1. Update pulsing ground order pings
+    for (let i = this.orderPings.length - 1; i >= 0; i--) {
+      const p = this.orderPings[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.overlayGroup.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        p.mesh.material.dispose();
+        this.orderPings.splice(i, 1);
+        continue;
+      }
+      const t = 1 - p.life / p.maxLife;
+      p.mesh.scale.setScalar(1 + t * 2.4);
+      p.mesh.material.opacity = 0.9 * (1 - t);
+    }
+
+    // 2. Rebuild live order path lines for selected units
+    this._clearOrderLines();
+    const sel = this._getSelectedAllies();
+    if (sel.length > 0 && !this.directUnit) {
+      this.rangeRing.visible = true;
+      this.rangeRing.position.set(sel[0].x, 0.22, sel[0].z);
+    } else {
+      this.rangeRing.visible = false;
+    }
+
+    for (const u of sel) {
+      if (!u.order) continue;
+      let tx, tz, color;
+      if (u.order.type === 'attack' && u.order.target && !u.order.target.dead) {
+        tx = u.order.target.x;
+        tz = u.order.target.z;
+        color = 0xef4444;
+      } else if (u.order.type === 'breach' && u.order.target && !u.order.target.destroyed) {
+        tx = u.order.target.x;
+        tz = u.order.target.z;
+        color = 0xf59e0b;
+      } else if (u.order.x !== undefined) {
+        tx = u.order.x;
+        tz = u.order.z;
+        color = u.order.type === 'attackMove' ? 0xf59e0b : 0x4ade80;
+      } else continue;
+
+      const pts = [new THREE.Vector3(u.x, 0.45, u.z), new THREE.Vector3(tx, 0.45, tz)];
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.78 });
+      this.orderLinesGroup.add(new THREE.Line(lineGeo, lineMat));
+    }
+
+    // 3. Spin repair pickups
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const k = this.pickups[i];
+      if (!this.tacticalPaused) k.life -= dt;
+      k.mesh.rotation.y += dt * 2.2;
+      k.mesh.position.y = 1.45 + Math.sin(performance.now() * 0.004) * 0.3;
+      if (k.life <= 0) {
+        this.scene.remove(k.mesh);
+        k.mesh.geometry.dispose();
+        k.mesh.material.dispose();
+        this.pickups.splice(i, 1);
+      }
+    }
+
+    // 4. Project floating 3D unit plates
+    for (const u of [...this.allies, ...this.enemies]) {
+      const plate = this.unitPlates.get(u.id);
+      if (!plate) continue;
+      if (u.dead || this.directUnit === u) {
+        plate.el.style.display = 'none';
+        continue;
+      }
+      const sp = this._projectToScreen(u.x, 4.4, u.z);
+      if (!sp || sp.x < -60 || sp.x > window.innerWidth + 60 || sp.y < -40 || sp.y > window.innerHeight + 40) {
+        plate.el.style.display = 'none';
+        continue;
+      }
+      plate.el.style.display = 'flex';
+      plate.el.style.transform = `translate3d(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      plate.fill.style.width = `${Math.round((u.hp / u.maxHp) * 100)}%`;
+    }
+  }
+
+  _updateHudFrame() {
+    const aliveAllies = this.allies.filter((u) => !u.dead).length;
     const aliveEnemies = this.enemies.filter((e) => !e.dead).length;
     this.el.hudWave.textContent = this.mode === 'wave' ? String(this.wave) : '自由';
+    this.el.hudAllies.textContent = String(aliveAllies);
     this.el.hudEnemies.textContent = String(aliveEnemies);
     this.el.hudKills.textContent = String(this.kills);
     this.el.hudDestruct.textContent = String(this.destructCount);
-  }
 
-  _updateHudFrame(dt) {
-    const p = this.player;
-    if (!p) return;
+    // Update each platoon card
+    this.allies.forEach((u, idx) => {
+      const card = this.el.platoonCards.children[idx];
+      if (!card) return;
+      const hpPct = Math.round((u.hp / u.maxHp) * 100);
+      const hpBar = card.querySelector('[data-hp]');
+      const stEl = card.querySelector('[data-st]');
+      const hptEl = card.querySelector('[data-hpt]');
+      const ammoEl = card.querySelector('[data-ammo]');
+      if (hpBar) {
+        hpBar.style.width = `${hpPct}%`;
+        hpBar.className = `uc-hp-fill${hpPct <= 28 ? ' danger' : hpPct <= 55 ? ' warn' : ''}`;
+      }
+      if (stEl) stEl.textContent = u.dead ? '已战损' : u.statusText;
+      if (hptEl) hptEl.textContent = `${u.hp}`;
+      if (ammoEl) ammoEl.textContent = u.ammoType;
+    });
 
-    this._updateHudStatic();
-
-    // Speed & HP
-    this.el.hudSpeed.textContent = String(Math.round(Math.abs(p.speed) * 3.6));
-    const hpPct = Math.round((p.hp / p.maxHp) * 100);
-    this.el.hudHpFill.style.width = `${hpPct}%`;
-    this.el.hudHpFill.className = `hp-bar-fill${hpPct <= 28 ? ' danger' : hpPct <= 55 ? ' warn' : ''}`;
-    this.el.hudHpText.textContent = `${p.hp} / ${p.maxHp}`;
-
-    // Reload rings (mobile + center reticle + Windows PC reload bar)
-    const reloadFrac = 1 - p.reloadTimer / p.cfg.reloadTime;
-    const ready = p.reloadTimer <= 0.02;
-    this.el.fireBtn.classList.toggle('reloading', !ready);
-    this.el.fireLabel.textContent = ready ? '开火' : `${p.reloadTimer.toFixed(1)}s`;
-    this.el.fireRingFg.style.strokeDashoffset = String((1 - reloadFrac) * 276.46);
-    this.el.reticleReloadArc.style.strokeDashoffset = String((1 - reloadFrac) * 226.2);
-    this.el.reticleReloadArc.style.stroke = ready ? '#22c55e' : '#f59e0b';
-    if (this.el.pcReloadVal && this.el.pcReloadFill) {
-      this.el.pcReloadVal.textContent = ready ? '装填就绪' : `${p.reloadTimer.toFixed(1)}s`;
-      this.el.pcReloadVal.classList.toggle('reloading', !ready);
-      this.el.pcReloadFill.style.width = `${Math.round(reloadFrac * 100)}%`;
-      this.el.pcReloadFill.classList.toggle('reloading', !ready);
-    }
-
-    // Repair kit cooldown
+    // Repair & reinforce buttons
     if (this.repairCooldown > 0) {
-      this.el.repairBtn.disabled = true;
-      this.el.repairBtn.classList.remove('ready-heal');
-      this.el.repairLabel.textContent = `${Math.ceil(this.repairCooldown)}s`;
+      this.el.cmdRepair.disabled = true;
+      this.el.cmdRepairT.textContent = `${Math.ceil(this.repairCooldown)}s`;
     } else {
-      this.el.repairBtn.disabled = false;
-      this.el.repairBtn.classList.toggle('ready-heal', p.hp < p.maxHp);
-      this.el.repairLabel.textContent = '急救包';
+      this.el.cmdRepair.disabled = false;
+      this.el.cmdRepairT.textContent = '应急抢修';
     }
 
-    // Target / Reticle indicator
-    const target = this._hoveredEnemy || this.lockedEnemy;
-    if (target && !target.dead) {
-      const dist = Math.round(Math.hypot(target.x - p.x, target.z - p.z));
-      this.el.reticleDot.className = 'reticle-dot enemy';
-      this.el.reticleInfo.textContent = `${target.cfg.name} · ${dist}m`;
-      this.el.targetBanner.classList.remove('hidden');
-      this.el.targetName.textContent = `敌方 ${target.cfg.name}`;
-      this.el.targetHpFill.style.width = `${Math.round((target.hp / target.maxHp) * 100)}%`;
-      this.el.targetDist.textContent = `${dist} m`;
-    } else {
-      this.el.reticleDot.className = 'reticle-dot';
-      this.el.reticleInfo.textContent = this.ammoType === 'HE' ? 'HE 高爆破拆' : 'AP 穿甲弹';
-      this.el.targetBanner.classList.add('hidden');
-    }
+    const hasDead = this.allies.some((u) => u.dead);
+    this.el.btnReinforce.disabled = !hasDead || (this.mode === 'wave' && this.reinforceCharges <= 0);
+    this.el.btnReinforce.textContent = this.mode === 'wave' ? `呼叫增援 (${this.reinforceCharges})` : '重新补员';
 
-    // Incoming damage directional arc
-    if (this.damageArcTimer > 0) {
-      this.damageArcTimer -= dt;
-      this.el.damageArc.classList.remove('hidden');
-      this.el.damageArc.style.opacity = String(Math.min(1, this.damageArcTimer));
-      this.el.damageArc.style.transform = `rotate(${this.damageArcAngle}rad)`;
-    } else {
-      this.el.damageArc.classList.add('hidden');
-    }
-
-    // Minimap render
-    this.minimap.render(p, this.enemies, this.pickups, this.world.destructibles);
+    this.minimap.render({
+      allies: this.allies,
+      enemies: this.enemies,
+      pickups: this.pickups,
+      destructibles: this.world.destructibles,
+      camTargetX: this.camTargetX,
+      camTargetZ: this.camTargetZ,
+      camZoom: this.camZoom,
+      camYaw: this.camYaw,
+    });
   }
 
   _loop(now) {
@@ -1564,12 +2087,15 @@ class ArmoredTankGame {
     this._lastTime = now;
 
     if (this.state === 'playing') {
-      this._updatePlayer(dt);
-      this._updateEnemies(dt);
-      this._updateProjectiles(dt);
-      this.vfx.update(dt);
+      if (!this.tacticalPaused) {
+        this._updateAllies(dt);
+        this._updateEnemies(dt);
+        this._updateProjectiles(dt);
+        this.vfx.update(dt);
+      }
       this._updateCamera(dt);
-      this._updateHudFrame(dt);
+      this._updateTacticalVisuals(dt);
+      this._updateHudFrame();
     } else if (this.state === 'garage') {
       this._updateCamera(dt);
     }
@@ -1578,4 +2104,4 @@ class ArmoredTankGame {
   }
 }
 
-window.__game = new ArmoredTankGame();
+window.__game = new DefiladeArmorGame();

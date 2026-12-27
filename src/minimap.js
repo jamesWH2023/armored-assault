@@ -1,30 +1,57 @@
 /**
- * Tactical radar minimap for Tong'an Jiayuan.
- * Pre-renders static roads, river, and 60 building footprints to an offscreen canvas
- * so per-frame updates on iPhone cost <0.1 ms.
+ * Interactive Defilade-style Tactical Minimap for Tong'an Jiayuan.
+ * - Pre-renders roads, river, and 60 buildings to an offscreen buffer
+ * - Renders friendly platoon (selected green / ally cyan), enemies (red), waypoints, and camera viewport box
+ * - Clicking or dragging on the minimap pans the RTS camera directly to that world location
  */
 export class Minimap {
-  constructor(canvas) {
+  constructor(canvas, onJump) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    this.onJump = onJump;
     this.staticCanvas = document.createElement('canvas');
     this.staticCanvas.width = canvas.width;
     this.staticCanvas.height = canvas.height;
-    this.bounds = { minX: -260, maxX: 380, minZ: -320, maxZ: 340 };
+    this.bounds = { minX: -250, maxX: 390, minZ: -300, maxZ: 340 };
     this.ready = false;
+    this.dragging = false;
+
+    const handlePointer = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const u = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const v = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const wx = this.bounds.minX + u * (this.bounds.maxX - this.bounds.minX);
+      const wz = this.bounds.minZ + v * (this.bounds.maxZ - this.bounds.minZ);
+      this.onJump?.(wx, wz);
+    };
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.dragging = true;
+      this.canvas.setPointerCapture?.(e.pointerId);
+      handlePointer(e);
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.dragging) return;
+      e.stopPropagation();
+      handlePointer(e);
+    });
+    const endDrag = () => { this.dragging = false; };
+    this.canvas.addEventListener('pointerup', endDrag);
+    this.canvas.addEventListener('pointercancel', endDrag);
   }
 
   worldToMap(x, z) {
     const { minX, maxX, minZ, maxZ } = this.bounds;
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const u = (x - minX) / (maxX - minX);
-    const v = (z - minZ) / (maxZ - minZ);
-    return [u * w, v * h];
+    return [
+      ((x - minX) / (maxX - minX)) * w,
+      ((z - minZ) / (maxZ - minZ)) * h,
+    ];
   }
 
   bakeStatic(worldData) {
-    // Center map nicely around Tong'an Jiayuan + Houhu Avenue combat area
     this.bounds = { minX: -250, maxX: 390, minZ: -300, maxZ: 340 };
     const ctx = this.staticCanvas.getContext('2d');
     const w = this.staticCanvas.width;
@@ -33,8 +60,7 @@ export class Minimap {
     ctx.fillStyle = '#0c1622';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle radar grid
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
     ctx.lineWidth = 1;
     for (let i = 1; i < 4; i++) {
       ctx.beginPath();
@@ -60,19 +86,13 @@ export class Minimap {
       ctx.stroke();
     };
 
-    // Huangxiao River
-    drawPoly(worldData.roads.river, '#1d5d73', 10);
-
-    // Community lanes
+    drawPoly(worldData.roads.river, '#1d5d73', 12);
     for (const lane of worldData.roads.lanes || []) {
-      drawPoly(lane, 'rgba(148, 163, 184, 0.25)', 1.8);
+      drawPoly(lane, 'rgba(148, 163, 184, 0.25)', 2);
     }
+    drawPoly(worldData.roads.main, 'rgba(203, 213, 225, 0.6)', 8);
+    drawPoly(worldData.roads.east, 'rgba(203, 213, 225, 0.48)', 6);
 
-    // Main avenues (后湖大道 + 东侧干道)
-    drawPoly(worldData.roads.main, 'rgba(203, 213, 225, 0.55)', 6.5);
-    drawPoly(worldData.roads.east, 'rgba(203, 213, 225, 0.45)', 5.0);
-
-    // 60 residential buildings + retail
     const sx = w / (this.bounds.maxX - this.bounds.minX);
     const sz = h / (this.bounds.maxZ - this.bounds.minZ);
     for (const b of worldData.obbs || []) {
@@ -80,7 +100,7 @@ export class Minimap {
       ctx.save();
       ctx.translate(mx, my);
       ctx.rotate(b.angle);
-      ctx.fillStyle = b.kind === 'retail' ? 'rgba(217, 119, 6, 0.6)' : 'rgba(100, 116, 139, 0.58)';
+      ctx.fillStyle = b.kind === 'retail' ? 'rgba(217, 119, 6, 0.62)' : 'rgba(100, 116, 139, 0.58)';
       ctx.fillRect(-b.hw * sx, -b.hd * sz, b.hw * 2 * sx, b.hd * 2 * sz);
       ctx.restore();
     }
@@ -88,20 +108,20 @@ export class Minimap {
     this.ready = true;
   }
 
-  render(player, enemies, pickups, destructibles) {
+  render({ allies, enemies, pickups, destructibles, camTargetX, camTargetZ, camZoom, camYaw }) {
     if (!this.ready) return;
     const ctx = this.ctx;
     ctx.drawImage(this.staticCanvas, 0, 0);
 
-    // Intact destructible clusters (amber ticks)
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.72)';
+    // Intact destructibles
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.65)';
     for (const d of destructibles) {
       if (d.destroyed) continue;
       const [mx, my] = this.worldToMap(d.x, d.z);
       ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
     }
 
-    // Repair pickups (green crosses)
+    // Repair pickups
     for (const p of pickups) {
       const [mx, my] = this.worldToMap(p.x, p.z);
       ctx.fillStyle = '#4ade80';
@@ -110,46 +130,48 @@ export class Minimap {
       ctx.fill();
     }
 
-    // Enemies (red triangles / dots)
+    // Move order lines on minimap
+    for (const u of allies) {
+      if (u.dead || !u.selected || !u.order) continue;
+      if (u.order.x !== undefined && u.order.z !== undefined) {
+        const [x1, y1] = this.worldToMap(u.x, u.z);
+        const [x2, y2] = this.worldToMap(u.order.x, u.order.z);
+        ctx.strokeStyle = u.order.type === 'attackMove' ? 'rgba(251, 191, 36, 0.7)' : 'rgba(74, 222, 128, 0.7)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    }
+
+    // Enemies
     for (const e of enemies) {
       if (e.dead) continue;
       const [mx, my] = this.worldToMap(e.x, e.z);
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.arc(mx, my, 3.8, 0, Math.PI * 2);
+      ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#fecaca';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // Player view cone & directional chevron
-    if (player) {
-      const [px, py] = this.worldToMap(player.x, player.z);
-
-      // Camera / turret FOV cone (-Z forward when yaw=0 => map up is -Z, so screen angle = -yaw - PI/2)
-      const aimAngle = -player.turretWorldYaw - Math.PI / 2;
+    // Friendly platoon units
+    for (const u of allies) {
+      if (u.dead) continue;
+      const [mx, my] = this.worldToMap(u.x, u.z);
+      const ang = -u.yaw - Math.PI / 2;
       ctx.save();
-      ctx.translate(px, py);
+      ctx.translate(mx, my);
+      ctx.rotate(ang);
+      ctx.fillStyle = u.selected ? '#4ade80' : '#38bdf8';
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 24, aimAngle - 0.36, aimAngle + 0.36);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-      ctx.fill();
-      ctx.restore();
-
-      // Player hull arrow
-      const hullAngle = -player.yaw - Math.PI / 2;
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(hullAngle);
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.moveTo(6.5, 0);
-      ctx.lineTo(-4.5, -4);
-      ctx.lineTo(-2.5, 0);
-      ctx.lineTo(-4.5, 4);
+      ctx.moveTo(6, 0);
+      ctx.lineTo(-4, -3.5);
+      ctx.lineTo(-2.2, 0);
+      ctx.lineTo(-4, 3.5);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
@@ -157,5 +179,17 @@ export class Minimap {
       ctx.stroke();
       ctx.restore();
     }
+
+    // Camera viewport indicator rectangle
+    const [cx, cy] = this.worldToMap(camTargetX, camTargetZ);
+    const boxW = Math.max(18, Math.min(82, camZoom * 0.34));
+    const boxH = boxW * 0.62;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-camYaw);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
+    ctx.restore();
   }
 }

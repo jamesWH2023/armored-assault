@@ -6,228 +6,177 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="装甲突击" />
-  <meta name="theme-color" content="#0d131a" />
+  <meta name="theme-color" content="#0b1118" />
   <meta name="format-detection" content="telephone=no" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <title>同安家园 · 装甲突击</title>
+  <title>同安家园 · 装甲突击 (Defilade 战术指挥版)</title>
 </head>
 <body>
   <div id="app">
     <canvas id="game-canvas"></canvas>
 
-    <!-- Sniper Vignette & Tactical Reticle -->
-    <div id="sniper-overlay" class="hidden" aria-hidden="true">
-      <div class="sniper-vignette"></div>
-      <div class="sniper-crosshair">
-        <div class="sniper-line h left"></div>
-        <div class="sniper-line h right"></div>
-        <div class="sniper-line v top"></div>
-        <div class="sniper-line v bottom"></div>
-        <div class="sniper-ticks"></div>
-      </div>
-      <div class="sniper-zoom-badge">4.0× 光学炮镜</div>
+    <!-- 3D-Projected Floating Unit Plates (HP / Role / Status) -->
+    <div id="unit-plates-layer" aria-hidden="true"></div>
+
+    <!-- RTS Left-Drag Selection Marquee Box -->
+    <div id="marquee-box" class="hidden" aria-hidden="true"></div>
+
+    <!-- Tactical Pause Banner (Spacebar — Defilade signature feature) -->
+    <div id="tactical-pause-banner" class="hidden">
+      <span class="tp-dot"></span>
+      <span>战术暂停 · 可自由移动视角并下达行军 / 集火 / 朝向指令</span>
+      <button id="btn-tp-resume" type="button">按 Space 恢复战斗</button>
     </div>
 
-    <!-- Center Aim Reticle (3rd-person + Sniper shared indicator) -->
-    <div id="reticle" class="hidden" aria-hidden="true">
-      <svg class="reticle-ring" viewBox="0 0 100 100">
-        <circle class="reticle-track" cx="50" cy="50" r="36" />
-        <circle class="reticle-reload" id="reticle-reload-arc" cx="50" cy="50" r="36" />
-      </svg>
-      <div class="reticle-dot" id="reticle-dot"></div>
-      <div class="reticle-hit" id="reticle-hit"></div>
-      <div class="reticle-info" id="reticle-info"></div>
+    <!-- Direct Control Crosshair (F5 optional takeover mode) -->
+    <div id="direct-reticle" class="hidden" aria-hidden="true">
+      <div class="dr-ring"></div>
+      <div class="dr-dot"></div>
+      <div class="dr-badge">F5 直接接管驾驶 · WASD 驾驶 / 左键开火 / F5 返回指挥视角</div>
     </div>
-
-    <!-- Incoming Damage Direction Indicator -->
-    <div id="damage-arc" class="hidden" aria-hidden="true"></div>
 
     <!-- Floating Combat Messages -->
     <div id="toast-layer" aria-live="polite"></div>
 
-    <!-- Portrait Orientation Tip (non-blocking dismissible banner) -->
-    <div id="portrait-tip" class="hidden">
-      <div class="portrait-tip-card">
-        <span>📱 横屏游玩操控更佳</span>
-        <button id="btn-dismiss-portrait" type="button">知道了</button>
-      </div>
-    </div>
-
-    <!-- ==================== IN-GAME HUD ==================== -->
+    <!-- ==================== IN-GAME RTS COMMAND HUD ==================== -->
     <div id="hud" class="hidden">
       <!-- Top Bar -->
       <div class="hud-top">
-        <!-- Tactical Minimap -->
-        <div class="minimap-wrap" id="minimap-wrap">
-          <canvas id="minimap-canvas" width="152" height="152"></canvas>
-          <div class="minimap-label">同安家园 · 后湖大道</div>
+        <!-- Interactive Tactical Minimap (Click/Drag to Pan Camera) -->
+        <div class="minimap-wrap" id="minimap-wrap" title="点击或拖动小地图快速跳转视角">
+          <canvas id="minimap-canvas" width="200" height="200"></canvas>
+          <div class="minimap-label">同安家园 · 战术沙盘</div>
         </div>
 
-        <!-- Center Wave / Score / Kill Ticker -->
-        <div class="hud-status-pill">
-          <div class="status-item">
-            <span class="status-k" id="hud-mode-label">波次</span>
-            <span class="status-v" id="hud-wave">1</span>
+        <!-- Center Status Bar -->
+        <div class="hud-center-top">
+          <div class="hud-status-pill">
+            <div class="status-item">
+              <span class="status-k" id="hud-mode-label">波次</span>
+              <span class="status-v" id="hud-wave">1</span>
+            </div>
+            <div class="status-sep"></div>
+            <div class="status-item">
+              <span class="status-k">我方编队</span>
+              <span class="status-v ally" id="hud-allies">4</span>
+            </div>
+            <div class="status-sep"></div>
+            <div class="status-item">
+              <span class="status-k">剩余敌军</span>
+              <span class="status-v accent" id="hud-enemies">0</span>
+            </div>
+            <div class="status-sep"></div>
+            <div class="status-item">
+              <span class="status-k">击毁</span>
+              <span class="status-v" id="hud-kills">0</span>
+            </div>
+            <div class="status-sep"></div>
+            <div class="status-item">
+              <span class="status-k">破拆</span>
+              <span class="status-v" id="hud-destruct">0</span>
+            </div>
           </div>
-          <div class="status-sep"></div>
-          <div class="status-item">
-            <span class="status-k">剩余敌军</span>
-            <span class="status-v accent" id="hud-enemies">0</span>
-          </div>
-          <div class="status-sep"></div>
-          <div class="status-item">
-            <span class="status-k">击毁</span>
-            <span class="status-v" id="hud-kills">0</span>
-          </div>
-          <div class="status-sep"></div>
-          <div class="status-item">
-            <span class="status-k">破坏</span>
-            <span class="status-v" id="hud-destruct">0</span>
+          <div class="rts-hint-strip" id="rts-hint-strip">
+            左键点选/框选 · 右键移动/集火 · 右键拖拽指定正面朝向 · WASD 平移 · 滚轮缩放 · 中键/QE 旋转 · Space 战术暂停
           </div>
         </div>
 
-        <!-- Top-Right Quick Controls -->
+        <!-- Top-Right Utility Controls -->
         <div class="hud-actions">
+          <button class="icon-btn" id="btn-tac-pause" type="button" title="战术暂停 (Space)">⏸ 暂停</button>
+          <button class="icon-btn" id="btn-cam-reset" type="button" title="聚焦编队 (C)">⌖ 聚焦</button>
           <button class="icon-btn" id="btn-quality" type="button" title="画质切换">高画质</button>
           <button class="icon-btn" id="btn-mute" type="button" title="音效开关">🔊</button>
-          <button class="icon-btn" id="btn-menu" type="button" title="车库/暂停">☰</button>
+          <button class="icon-btn" id="btn-menu" type="button" title="主菜单">☰</button>
         </div>
       </div>
 
-      <!-- Enemy Lock / Target Banner -->
-      <div id="target-banner" class="hidden">
-        <div class="target-name" id="target-name">敌方六轮战车</div>
-        <div class="target-hp-bar"><div class="target-hp-fill" id="target-hp-fill"></div></div>
-        <div class="target-dist" id="target-dist">85 m</div>
-      </div>
-
-      <!-- Bottom Telemetry & Controls -->
+      <!-- Bottom Commander Dock: Platoon Roster + Tactical Orders -->
       <div class="hud-bottom">
-        <!-- Left Touch Joystick Zone -->
-        <div class="joystick-zone" id="joystick-zone">
-          <div class="joystick-base" id="joystick-base">
-            <div class="joystick-dir n">▲</div>
-            <div class="joystick-dir s">▼</div>
-            <div class="joystick-dir w">◀</div>
-            <div class="joystick-dir e">▶</div>
-            <div class="joystick-knob" id="joystick-knob"></div>
+        <!-- Left/Center: 4-Vehicle Friendly Platoon Roster Cards -->
+        <div class="platoon-dock">
+          <div class="platoon-header">
+            <span class="platoon-title">装甲突击编队</span>
+            <button class="mini-pill-btn" id="btn-select-all" type="button">全选 (Ctrl+A)</button>
+            <button class="mini-pill-btn" id="btn-reinforce" type="button">呼叫增援</button>
           </div>
+          <div class="platoon-cards" id="platoon-cards"></div>
         </div>
 
-        <!-- Bottom Center Vehicle Telemetry -->
-        <div class="vehicle-telemetry">
-          <div class="telemetry-row">
-            <span class="veh-badge" id="hud-veh-name">主战坦克 MBT</span>
-            <span class="speed-readout"><strong id="hud-speed">0</strong> km/h</span>
-          </div>
-          <div class="hp-bar-wrap">
-            <div class="hp-bar-fill" id="hud-hp-fill"></div>
-            <span class="hp-bar-text" id="hud-hp-text">1400 / 1400</span>
-          </div>
-          <div class="ammo-strip">
-            <button class="ammo-pill active" id="btn-ammo-ap" type="button">
-              <span class="ammo-code">AP</span>
-              <span class="ammo-sub">穿甲弹</span>
+        <!-- Right: Defilade Tactical Command Card -->
+        <div class="command-dock">
+          <div class="cmd-grid">
+            <button class="cmd-btn" id="cmd-attack-move" type="button" title="攻击移动 (X)">
+              <span class="cmd-k">X</span>
+              <span class="cmd-t">攻击推进</span>
             </button>
-            <button class="ammo-pill" id="btn-ammo-he" type="button">
-              <span class="ammo-code">HE</span>
-              <span class="ammo-sub">高爆破拆</span>
+            <button class="cmd-btn" id="cmd-stop" type="button" title="原地设伏 (H)">
+              <span class="cmd-k">H</span>
+              <span class="cmd-t">原地设伏</span>
             </button>
-            <button class="ammo-pill" id="btn-repair" type="button">
-              <span class="ammo-code">✚</span>
-              <span class="ammo-sub" id="repair-label">急救包</span>
+            <button class="cmd-btn" id="cmd-ammo" type="button" title="切换弹种 (G)">
+              <span class="cmd-k" id="cmd-ammo-k">AP</span>
+              <span class="cmd-t" id="cmd-ammo-t">穿甲弹</span>
             </button>
-          </div>
-        </div>
-
-        <!-- Right Touch Combat Controls (mobile) -->
-        <div class="combat-controls">
-          <div class="combat-sub-btns">
-            <button class="tac-btn" id="btn-lock" type="button">
-              <span class="tac-icon">◎</span>
-              <span class="tac-text">锁定</span>
+            <button class="cmd-btn" id="cmd-repair" type="button" title="编队抢修 (R)">
+              <span class="cmd-k">R</span>
+              <span class="cmd-t" id="cmd-repair-t">应急抢修</span>
             </button>
-            <button class="tac-btn" id="btn-sniper" type="button">
-              <span class="tac-icon">⊕</span>
-              <span class="tac-text">开镜</span>
+            <button class="cmd-btn" id="cmd-direct" type="button" title="直接接管选中载具 (F5)">
+              <span class="cmd-k">F5</span>
+              <span class="cmd-t" id="cmd-direct-t">接管驾驶</span>
             </button>
-          </div>
-          <button class="fire-btn" id="btn-fire" type="button" aria-label="开火">
-            <svg class="fire-ring" viewBox="0 0 100 100">
-              <circle class="fire-ring-bg" cx="50" cy="50" r="44" />
-              <circle class="fire-ring-fg" id="fire-ring-fg" cx="50" cy="50" r="44" />
-            </svg>
-            <span class="fire-label" id="fire-label">开火</span>
-          </button>
-        </div>
-
-        <!-- Right PC Keybind Telemetry (Windows desktop mode) -->
-        <div class="pc-controls-card" id="pc-controls-card">
-          <div class="pc-reload-row">
-            <span class="pc-reload-label">主炮装填</span>
-            <span class="pc-reload-val" id="pc-reload-val">就绪</span>
-          </div>
-          <div class="pc-reload-track"><div class="pc-reload-fill" id="pc-reload-fill"></div></div>
-          <div class="pc-keys-grid">
-            <span><kbd>WASD</kbd> 驾驶转向</span>
-            <span><kbd>左键</kbd> 开火射击</span>
-            <span><kbd>右键</kbd> 4× 光学开镜</span>
-            <span><kbd>F</kbd> 自动锁定敌军</span>
-            <span><kbd>1/2</kbd> AP/HE 弹种</span>
-            <span><kbd>R</kbd> 应急抢修</span>
+            <button class="cmd-btn mobile-only" id="cmd-touch-mode" type="button">
+              <span class="cmd-k">✋</span>
+              <span class="cmd-t" id="cmd-touch-t">指令模式</span>
+            </button>
           </div>
         </div>
       </div>
-
-      <!-- PC Pointer-Lock Aim Prompt -->
-      <div id="pc-lock-hint" class="hidden">点击画面锁定鼠标瞄准 · Esc 暂停</div>
-
-      <!-- Right-side Aim Touch Surface (behind buttons, above canvas) -->
-      <div id="aim-zone"></div>
     </div>
 
-    <!-- ==================== START / GARAGE OVERLAY ==================== -->
+    <!-- ==================== START / COMMAND BRIEFING OVERLAY ==================== -->
     <div id="garage-overlay">
       <div class="garage-shell">
         <header class="garage-header">
           <div>
-            <div class="garage-kicker">WUHAN · TONG'AN JIAYUAN · IPHONE 3D</div>
+            <div class="garage-kicker">WUHAN · TONG'AN JIAYUAN · DEFILADE TACTICAL RTS</div>
             <h1 class="garage-title">同安家园 · 装甲突击</h1>
           </div>
-          <div class="garage-hint">双拇指触控 · 真实 3D 地图与物理破拆</div>
+          <div class="garage-hint">俯视斜角战术指挥视角 · 编队协同 · 正面装甲朝向设伏</div>
         </header>
 
         <div class="garage-body">
-          <!-- Vehicle Selection Cards -->
+          <!-- Platoon Preview Cards (All 4 Vehicles Deploy Together!) -->
           <div class="veh-grid" id="veh-grid"></div>
 
-          <!-- Selected Vehicle Specs + Mode Picker -->
+          <!-- Briefing & Mode Panel -->
           <div class="garage-panel">
-            <div class="spec-title" id="spec-title">主战坦克 MBT</div>
+            <div class="spec-title" id="spec-title">装甲突击合成排（4 辆协同出击）</div>
             <div class="spec-desc" id="spec-desc"></div>
             <div class="spec-bars" id="spec-bars"></div>
 
             <div class="mode-row">
               <button class="mode-btn active" data-mode="wave" type="button">
-                <strong>波次突击</strong>
-                <span>迎战 AI 装甲编队</span>
+                <strong>波次攻防战</strong>
+                <span>指挥 4 车编队迎战敌军装甲群</span>
               </button>
               <button class="mode-btn" data-mode="free" type="button">
-                <strong>自由破拆</strong>
-                <span>畅游小区与建筑破坏</span>
+                <strong>自由演练与破拆</strong>
+                <span>自由布阵、拆毁门楼与商铺掩体</span>
               </button>
             </div>
 
             <button class="start-btn" id="btn-start" type="button" disabled>
-              正在加载 3D 战场资源...
+              正在加载同安家园 3D 战场...
             </button>
             <div class="load-bar-wrap" id="load-bar-wrap">
               <div class="load-bar-fill" id="load-bar-fill"></div>
             </div>
-            <div class="controls-mini">
-              左手摇杆驾驶 · 右屏滑动瞄准 · 桌面支持 WASD + 鼠标 / 空格开火 / Shift 开镜
+            <div class="controls-mini" id="brief-controls-mini">
+              左键框选载具 · 右键行军/集火 · 右键拖拽设伏朝向 · WASD 平移 / 滚轮缩放 / 中键旋转 · Space 战术暂停 · F5 直接接管
             </div>
           </div>
         </div>
@@ -237,13 +186,13 @@
     <!-- ==================== PAUSE / RESULT MODAL ==================== -->
     <div id="modal-overlay" class="hidden">
       <div class="modal-card">
-        <div class="modal-kicker" id="modal-kicker">TACTICAL STATUS</div>
-        <h2 class="modal-title" id="modal-title">战斗暂停</h2>
+        <div class="modal-kicker" id="modal-kicker">TACTICAL COMMAND</div>
+        <h2 class="modal-title" id="modal-title">指挥暂停</h2>
         <div class="modal-stats" id="modal-stats"></div>
         <div class="modal-actions">
-          <button class="modal-btn primary" id="btn-modal-primary" type="button">继续战斗</button>
-          <button class="modal-btn" id="btn-modal-restart" type="button">重新开始</button>
-          <button class="modal-btn" id="btn-modal-garage" type="button">返回车库换车</button>
+          <button class="modal-btn primary" id="btn-modal-primary" type="button">继续指挥</button>
+          <button class="modal-btn" id="btn-modal-restart" type="button">重新部署</button>
+          <button class="modal-btn" id="btn-modal-garage" type="button">返回简报大厅</button>
         </div>
       </div>
     </div>

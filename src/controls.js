@@ -1,298 +1,369 @@
 /**
- * Dual-thumb iPhone touch controls + seamless Desktop keyboard/mouse fallback.
- * - Left floating joystick: independent Touch/Pointer ID for hull throttle & steer
- * - Right aim zone: independent Touch/Pointer ID for smooth camera/turret panning
- * - Hold-to-fire button, Sniper toggle, Auto-Lock toggle, AP/HE ammo, Repair kit
+ * Defilade-style RTS Input Controller (Windows Mouse/Keyboard + iPhone Multi-Touch + F5 Direct Control)
+ *
+ * Windows PC RTS Controls:
+ *  - Left-Click / Drag: Select friendly unit / Box-select platoon (Shift to toggle)
+ *  - Right-Click: Contextual order (Move on ground, Focus-Fire on enemy, Breach on destructible)
+ *  - Right-Click + Drag on ground: Move + Orient Frontal Armor Facing ("Defilade" arrow!)
+ *  - WASD / Arrow keys: Pan RTS camera (or drive tank when F5 Direct Control is active)
+ *  - Q / E or Middle-Mouse Drag or Alt+Left Drag: Rotate & tilt RTS camera
+ *  - Mouse Wheel: Smooth zoom between close combat & macro battlefield overview
+ *  - Space: Toggle Tactical Pause (issue orders while paused!)
+ *  - 1-4 / Ctrl+A: Select units / Select all
+ *  - A / S / G / R / C / F5: Attack-Move / Stop / Toggle AP-HE / Repair / Center / Direct Control
+ *
+ * iPhone Touch Controls:
+ *  - 1-finger drag: Pan camera (or tap ground/enemy in Command mode to move/attack selected units)
+ *  - 2-finger pinch/twist: Zoom & rotate RTS camera
+ *  - Tap unit or bottom roster card: Select unit
  */
-export class InputController {
-  constructor(callbacks, options = {}) {
+export class RtsInputController {
+  constructor(canvas, callbacks) {
+    this.canvas = canvas;
     this.cb = callbacks;
-    this.isDesktop = Boolean(options.isDesktop);
-    this.canvas = document.getElementById('game-canvas');
-    this.pointerLocked = false;
-
-    this.throttle = 0; // -1..1
-    this.steer = 0;    // -1..1 (positive = turn right)
-    this.aimDeltaX = 0;
-    this.aimDeltaY = 0;
-    this.firing = false;
-
     this.keys = new Set();
-    this.joyPointerId = null;
-    this.joyCenter = { x: 0, y: 0 };
-    this.joyMaxRadius = 46;
 
-    this.aimPointerId = null;
-    this.aimLast = { x: 0, y: 0 };
+    // Mouse state
+    this.lmbDown = false;
+    this.lmbStart = { x: 0, y: 0 };
+    this.lmbDragging = false;
+    this.rmbDown = false;
+    this.rmbStart = { x: 0, y: 0 };
+    this.rmbDragging = false;
+    this.mmbDown = false;
+    this.mmbLast = { x: 0, y: 0 };
+    this.mousePos = { x: 0, y: 0 };
 
-    this.joyZone = document.getElementById('joystick-zone');
-    this.joyBase = document.getElementById('joystick-base');
-    this.joyKnob = document.getElementById('joystick-knob');
-    this.aimZone = document.getElementById('aim-zone');
-    this.fireBtn = document.getElementById('btn-fire');
-    this.sniperBtn = document.getElementById('btn-sniper');
-    this.lockBtn = document.getElementById('btn-lock');
-    this.ammoApBtn = document.getElementById('btn-ammo-ap');
-    this.ammoHeBtn = document.getElementById('btn-ammo-he');
-    this.repairBtn = document.getElementById('btn-repair');
+    // Touch tracking
+    this.touches = new Map();
+    this.touchStart = { x: 0, y: 0 };
+    this.touchMoved = false;
+    this.pinchDist = 0;
+    this.pinchAngle = 0;
+    this.touchCommandMode = true; // true: tap ground = move/attack selected; drag = pan camera
 
-    this._bindTouchAndPointer();
+    // Direct control (F5) delta
+    this.directAimDx = 0;
+    this.directFiring = false;
+
+    this.marqueeEl = document.getElementById('marquee-box');
+
+    this._bindMouse();
+    this._bindTouch();
     this._bindKeyboard();
-    if (this.isDesktop) {
-      this._bindDesktopMouse();
-    }
   }
 
-  _bindTouchAndPointer() {
-    // Prevent iOS Safari gesture zoom & double-tap zoom
-    document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
-    document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+  _bindMouse() {
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // --- Left Virtual Joystick ---
-    const onJoyStart = (e) => {
-      if (this.joyPointerId !== null) return;
-      e.preventDefault();
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (!this.cb.isActive?.()) return;
       this.cb.onFirstGesture?.();
-      this.joyPointerId = e.pointerId;
-      this.joyZone.setPointerCapture?.(e.pointerId);
-      const rect = this.joyBase.getBoundingClientRect();
-      this.joyCenter.x = rect.left + rect.width / 2;
-      this.joyCenter.y = rect.top + rect.height / 2;
-      this.joyMaxRadius = rect.width * 0.39;
-      this._updateJoystick(e.clientX, e.clientY);
-    };
+      this.mousePos.x = e.clientX;
+      this.mousePos.y = e.clientY;
 
-    const onJoyMove = (e) => {
-      if (e.pointerId !== this.joyPointerId) return;
+      // F5 Direct Control mode: LMB fires, RMB/MMB or move aims
+      if (this.cb.isDirectControl?.()) {
+        if (e.button === 0) {
+          this.directFiring = true;
+          this.cb.onDirectFire?.();
+        }
+        return;
+      }
+
+      if (e.button === 1 || (e.button === 0 && e.altKey)) {
+        // Middle mouse or Alt+Left: Orbit/Tilt camera
+        this.mmbDown = true;
+        this.mmbLast.x = e.clientX;
+        this.mmbLast.y = e.clientY;
+        return;
+      }
+
+      if (e.button === 0) {
+        // Attack-Move target click?
+        if (this.cb.isAttackMoveArmed?.()) {
+          this.cb.onAttackMoveClick?.(e.clientX, e.clientY);
+          return;
+        }
+        this.lmbDown = true;
+        this.lmbDragging = false;
+        this.lmbStart.x = e.clientX;
+        this.lmbStart.y = e.clientY;
+      } else if (e.button === 2) {
+        if (this.cb.isAttackMoveArmed?.()) {
+          this.cb.onCancelAttackMove?.();
+        }
+        this.rmbDown = true;
+        this.rmbDragging = false;
+        this.rmbStart.x = e.clientX;
+        this.rmbStart.y = e.clientY;
+        this.cb.onRightDragStart?.(e.clientX, e.clientY);
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const dx = e.clientX - this.mousePos.x;
+      const dy = e.clientY - this.mousePos.y;
+      this.mousePos.x = e.clientX;
+      this.mousePos.y = e.clientY;
+
+      if (!this.cb.isActive?.()) return;
+
+      if (this.cb.isDirectControl?.()) {
+        this.directAimDx += dx;
+        return;
+      }
+
+      if (this.mmbDown) {
+        const odx = e.clientX - this.mmbLast.x;
+        const ody = e.clientY - this.mmbLast.y;
+        this.mmbLast.x = e.clientX;
+        this.mmbLast.y = e.clientY;
+        this.cb.onCameraOrbit?.(odx, ody);
+        return;
+      }
+
+      if (this.lmbDown) {
+        const dist = Math.hypot(e.clientX - this.lmbStart.x, e.clientY - this.lmbStart.y);
+        if (dist > 6) {
+          this.lmbDragging = true;
+          this._updateMarquee(this.lmbStart.x, this.lmbStart.y, e.clientX, e.clientY);
+        }
+      }
+
+      if (this.rmbDown) {
+        const dist = Math.hypot(e.clientX - this.rmbStart.x, e.clientY - this.rmbStart.y);
+        if (dist > 14) {
+          this.rmbDragging = true;
+          this.cb.onRightDragMove?.(e.clientX, e.clientY);
+        }
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (this.cb.isDirectControl?.()) {
+        if (e.button === 0) this.directFiring = false;
+        return;
+      }
+
+      if (e.button === 1 || (e.button === 0 && this.mmbDown)) {
+        this.mmbDown = false;
+      }
+
+      if (e.button === 0 && this.lmbDown) {
+        this.lmbDown = false;
+        this.marqueeEl.classList.add('hidden');
+        if (this.lmbDragging) {
+          const x1 = Math.min(this.lmbStart.x, e.clientX);
+          const y1 = Math.min(this.lmbStart.y, e.clientY);
+          const x2 = Math.max(this.lmbStart.x, e.clientX);
+          const y2 = Math.max(this.lmbStart.y, e.clientY);
+          this.cb.onBoxSelect?.(x1, y1, x2, y2, e.shiftKey);
+        } else {
+          this.cb.onLeftClick?.(e.clientX, e.clientY, e.shiftKey);
+        }
+        this.lmbDragging = false;
+      }
+
+      if (e.button === 2 && this.rmbDown) {
+        this.rmbDown = false;
+        if (this.rmbDragging) {
+          this.cb.onRightDragEnd?.(e.clientX, e.clientY);
+        } else {
+          this.cb.onRightClick?.(e.clientX, e.clientY);
+        }
+        this.rmbDragging = false;
+      }
+    });
+
+    this.canvas.addEventListener('wheel', (e) => {
+      if (!this.cb.isActive?.()) return;
       e.preventDefault();
-      this._updateJoystick(e.clientX, e.clientY);
-    };
-
-    const onJoyEnd = (e) => {
-      if (e.pointerId !== this.joyPointerId) return;
-      this.joyPointerId = null;
-      this.throttle = 0;
-      this.steer = 0;
-      this.joyKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-    };
-
-    this.joyZone.addEventListener('pointerdown', onJoyStart, { passive: false });
-    this.joyZone.addEventListener('pointermove', onJoyMove, { passive: false });
-    this.joyZone.addEventListener('pointerup', onJoyEnd);
-    this.joyZone.addEventListener('pointercancel', onJoyEnd);
-
-    // --- Right Screen Aim Pad ---
-    const onAimStart = (e) => {
-      if (this.aimPointerId !== null) return;
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.aimPointerId = e.pointerId;
-      this.aimZone.setPointerCapture?.(e.pointerId);
-      this.aimLast.x = e.clientX;
-      this.aimLast.y = e.clientY;
-    };
-
-    const onAimMove = (e) => {
-      if (e.pointerId !== this.aimPointerId) return;
-      e.preventDefault();
-      const dx = e.clientX - this.aimLast.x;
-      const dy = e.clientY - this.aimLast.y;
-      this.aimLast.x = e.clientX;
-      this.aimLast.y = e.clientY;
-      this.aimDeltaX += dx;
-      this.aimDeltaY += dy;
-    };
-
-    const onAimEnd = (e) => {
-      if (e.pointerId !== this.aimPointerId) return;
-      this.aimPointerId = null;
-    };
-
-    this.aimZone.addEventListener('pointerdown', onAimStart, { passive: false });
-    this.aimZone.addEventListener('pointermove', onAimMove, { passive: false });
-    this.aimZone.addEventListener('pointerup', onAimEnd);
-    this.aimZone.addEventListener('pointercancel', onAimEnd);
-
-    // --- Fire Button (holdable!) ---
-    const fireDown = (e) => {
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.firing = true;
-      this.cb.onFirePressed?.();
-    };
-    const fireUp = () => {
-      this.firing = false;
-    };
-    this.fireBtn.addEventListener('pointerdown', fireDown, { passive: false });
-    this.fireBtn.addEventListener('pointerup', fireUp);
-    this.fireBtn.addEventListener('pointercancel', fireUp);
-    this.fireBtn.addEventListener('pointerleave', fireUp);
-
-    // --- Tactical Action Buttons ---
-    this.sniperBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.cb.onToggleSniper?.();
-    }, { passive: false });
-
-    this.lockBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.cb.onToggleLock?.();
-    }, { passive: false });
-
-    this.ammoApBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.cb.onSelectAmmo?.('AP');
-    }, { passive: false });
-
-    this.ammoHeBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.cb.onSelectAmmo?.('HE');
-    }, { passive: false });
-
-    this.repairBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.cb.onFirstGesture?.();
-      this.cb.onRepair?.();
+      this.cb.onCameraZoom?.(e.deltaY);
     }, { passive: false });
   }
 
-  _updateJoystick(clientX, clientY) {
-    let dx = clientX - this.joyCenter.x;
-    let dy = clientY - this.joyCenter.y;
-    const dist = Math.hypot(dx, dy);
-    const maxR = this.joyMaxRadius;
-    if (dist > maxR) {
-      dx = (dx / dist) * maxR;
-      dy = (dy / dist) * maxR;
-    }
-    this.joyKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
+  _bindTouch() {
+    this.canvas.addEventListener('touchstart', (e) => {
+      if (!this.cb.isActive?.()) return;
+      e.preventDefault();
+      this.cb.onFirstGesture?.();
+      for (const t of e.changedTouches) {
+        this.touches.set(t.identifier, { x: t.clientX, y: t.clientY });
+      }
+      if (this.touches.size === 1) {
+        const only = Array.from(this.touches.values())[0];
+        this.touchStart.x = only.x;
+        this.touchStart.y = only.y;
+        this.touchMoved = false;
+      } else if (this.touches.size === 2) {
+        const [a, b] = Array.from(this.touches.values());
+        this.pinchDist = Math.hypot(b.x - a.x, b.y - a.y);
+        this.pinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
+        this.touchMoved = true;
+      }
+    }, { passive: false });
 
-    const nx = dx / maxR;
-    const ny = -dy / maxR;
-    const dead = 0.12;
-    this.steer = Math.abs(nx) < dead ? 0 : Math.sign(nx) * ((Math.abs(nx) - dead) / (1 - dead));
-    this.throttle = Math.abs(ny) < dead ? 0 : Math.sign(ny) * ((Math.abs(ny) - dead) / (1 - dead));
+    this.canvas.addEventListener('touchmove', (e) => {
+      if (!this.cb.isActive?.()) return;
+      e.preventDefault();
+      const prev = new Map();
+      for (const [id, pt] of this.touches) prev.set(id, { ...pt });
+      for (const t of e.changedTouches) {
+        if (this.touches.has(t.identifier)) {
+          this.touches.set(t.identifier, { x: t.clientX, y: t.clientY });
+        }
+      }
+
+      if (this.touches.size === 1) {
+        const [id, cur] = Array.from(this.touches.entries())[0];
+        const old = prev.get(id);
+        if (old) {
+          const dx = cur.x - old.x;
+          const dy = cur.y - old.y;
+          if (Math.hypot(cur.x - this.touchStart.x, cur.y - this.touchStart.y) > 9) {
+            this.touchMoved = true;
+          }
+          if (this.touchMoved) {
+            this.cb.onCameraPanPixels?.(dx, dy);
+          }
+        }
+      } else if (this.touches.size === 2) {
+        const [a, b] = Array.from(this.touches.values());
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        if (this.pinchDist > 10) {
+          this.cb.onCameraZoom?.((this.pinchDist - dist) * 2.2);
+          let da = angle - this.pinchAngle;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          this.cb.onCameraOrbit?.(da * 135, 0);
+        }
+        this.pinchDist = dist;
+        this.pinchAngle = angle;
+      }
+    }, { passive: false });
+
+    const onTouchEnd = (e) => {
+      if (!this.cb.isActive?.()) return;
+      for (const t of e.changedTouches) {
+        const pt = this.touches.get(t.identifier);
+        this.touches.delete(t.identifier);
+        if (this.touches.size === 0 && !this.touchMoved && pt) {
+          if (this.cb.isAttackMoveArmed?.()) {
+            this.cb.onAttackMoveClick?.(pt.x, pt.y);
+          } else {
+            this.cb.onTouchTap?.(pt.x, pt.y, this.touchCommandMode);
+          }
+        }
+      }
+    };
+    this.canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+    this.canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
   }
 
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
       const code = e.code;
       this.keys.add(code);
+
+      if (!this.cb.isActive?.()) {
+        if (code === 'Escape') this.cb.onEscape?.();
+        return;
+      }
+
       if (code === 'Space') {
         e.preventDefault();
-        this.cb.onFirstGesture?.();
-        this.firing = true;
-        this.cb.onFirePressed?.();
-      } else if (code === 'ShiftLeft' || code === 'ShiftRight') {
-        this.cb.onToggleSniper?.();
-      } else if (code === 'KeyF') {
-        this.cb.onToggleLock?.();
-      } else if (code === 'Digit1') {
-        this.cb.onSelectAmmo?.('AP');
-      } else if (code === 'Digit2') {
-        this.cb.onSelectAmmo?.('HE');
-      } else if (code === 'KeyR' || code === 'Digit3') {
-        this.cb.onRepair?.();
+        if (this.cb.isDirectControl?.()) {
+          this.directFiring = true;
+          this.cb.onDirectFire?.();
+        } else {
+          this.cb.onToggleTacticalPause?.();
+        }
+      } else if (code === 'F5') {
+        e.preventDefault();
+        this.cb.onToggleDirectControl?.();
       } else if (code === 'Escape') {
-        this.cb.onTogglePause?.();
+        this.cb.onEscape?.();
+      } else if (code === 'KeyA' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        this.cb.onSelectAll?.();
+      } else if (!this.cb.isDirectControl?.()) {
+        if (code === 'Digit1') this.cb.onSelectUnitIndex?.(0, e.shiftKey);
+        else if (code === 'Digit2') this.cb.onSelectUnitIndex?.(1, e.shiftKey);
+        else if (code === 'Digit3') this.cb.onSelectUnitIndex?.(2, e.shiftKey);
+        else if (code === 'Digit4') this.cb.onSelectUnitIndex?.(3, e.shiftKey);
+        else if (code === 'KeyA' && !this.keys.has('KeyW') && !this.keys.has('KeyS') && !this.keys.has('KeyD') && e.shiftKey) {
+          this.cb.onArmAttackMove?.();
+        } else if (code === 'KeyX') {
+          this.cb.onArmAttackMove?.();
+        } else if (code === 'KeyH') {
+          this.cb.onStopSelected?.();
+        } else if (code === 'KeyG') {
+          this.cb.onToggleAmmo?.();
+        } else if (code === 'KeyR') {
+          this.cb.onRepairSelected?.();
+        } else if (code === 'KeyC' || code === 'Home') {
+          this.cb.onFocusSelected?.();
+        }
+      } else {
+        // Direct control hotkeys
+        if (code === 'KeyG') this.cb.onToggleAmmo?.();
+        else if (code === 'KeyR') this.cb.onRepairSelected?.();
       }
     });
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-      if (e.code === 'Space') this.firing = false;
+      if (e.code === 'Space') this.directFiring = false;
     });
   }
 
-  _bindDesktopMouse() {
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-    document.addEventListener('pointerlockchange', () => {
-      this.pointerLocked = document.pointerLockElement === this.canvas;
-      this.cb.onPointerLockChange?.(this.pointerLocked);
-    });
-
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.cb.isPlaying?.()) return;
-      this.cb.onFirstGesture?.();
-      if (!this.pointerLocked && e.button === 0) {
-        try {
-          this.canvas.requestPointerLock?.();
-        } catch {
-          // Ignore if browser blocks pointer lock
-        }
-      }
-      if (e.button === 0) {
-        this.firing = true;
-        this.cb.onFirePressed?.();
-      } else if (e.button === 2) {
-        this.cb.onToggleSniper?.();
-      }
-    });
-
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.firing = false;
-    });
-
-    window.addEventListener('mousemove', (e) => {
-      if (!this.cb.isPlaying?.()) return;
-      if (this.pointerLocked) {
-        this.aimDeltaX += e.movementX * 0.65;
-        this.aimDeltaY += e.movementY * 0.65;
-      }
-    });
-
-    window.addEventListener('wheel', (e) => {
-      if (!this.cb.isPlaying?.()) return;
-      if (e.deltaY < -10) this.cb.onSetSniper?.(true);
-      else if (e.deltaY > 10) this.cb.onSetSniper?.(false);
-    }, { passive: true });
+  _updateMarquee(x1, y1, x2, y2) {
+    const left = Math.min(x1, x2);
+    const top = Math.min(y1, y2);
+    const width = Math.abs(x2 - x1);
+    const height = Math.abs(y2 - y1);
+    this.marqueeEl.style.left = `${left}px`;
+    this.marqueeEl.style.top = `${top}px`;
+    this.marqueeEl.style.width = `${width}px`;
+    this.marqueeEl.style.height = `${height}px`;
+    this.marqueeEl.classList.remove('hidden');
   }
 
-  releasePointerLock() {
-    if (document.pointerLockElement) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // Ignore
-      }
-    }
+  getCameraPanKeys() {
+    let x = 0;
+    let z = 0;
+    let rot = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) z -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) z += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
+    if (this.keys.has('KeyQ')) rot -= 1;
+    if (this.keys.has('KeyE')) rot += 1;
+    return { x, z, rot };
   }
 
-  getDriveInput() {
-    let t = this.throttle;
-    let s = this.steer;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) t = 1;
-    else if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) t = -1;
-    if (this.keys.has('KeyD')) s = 1;
-    else if (this.keys.has('KeyA')) s = -1;
-    return { throttle: t, steer: s };
-  }
-
-  consumeAimDelta(dt) {
-    let dx = this.aimDeltaX;
-    let dy = this.aimDeltaY;
-    this.aimDeltaX = 0;
-    this.aimDeltaY = 0;
-    // Desktop Q/E or Left/Right arrow turret pan
-    const keyPan = 220 * dt;
-    if (this.keys.has('KeyE') || this.keys.has('ArrowRight')) dx += keyPan;
-    if (this.keys.has('KeyQ') || this.keys.has('ArrowLeft')) dx -= keyPan;
-    return { dx, dy };
+  getDirectDriveInput() {
+    let throttle = 0;
+    let steer = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle = 1;
+    else if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle = -1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer = 1;
+    else if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer = -1;
+    const dx = this.directAimDx;
+    this.directAimDx = 0;
+    return { throttle, steer, aimDx: dx };
   }
 
   reset() {
-    this.throttle = 0;
-    this.steer = 0;
-    this.aimDeltaX = 0;
-    this.aimDeltaY = 0;
-    this.firing = false;
-    this.joyPointerId = null;
-    this.aimPointerId = null;
-    this.joyKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+    this.lmbDown = false;
+    this.lmbDragging = false;
+    this.rmbDown = false;
+    this.rmbDragging = false;
+    this.mmbDown = false;
+    this.directFiring = false;
+    this.touches.clear();
+    this.marqueeEl.classList.add('hidden');
   }
 }
