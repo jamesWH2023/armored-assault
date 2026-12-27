@@ -157,4 +157,87 @@ export class SoundManager {
     this.setMuted(!this.muted);
     return this.muted;
   }
+
+  /**
+   * Procedural stereo Doppler jet-engine flyby roar (zero extra audio files needed!).
+   */
+  playJetFlyby() {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const dur = 4.2;
+
+    // White-noise jet turbine source
+    const bufLen = Math.floor(this.ctx.sampleRate * dur);
+    const noiseBuf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = noiseBuf;
+
+    // Bandpass filter sweeping down for realistic Doppler jet pass!
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(980, now);
+    bp.frequency.exponentialRampToValueAtTime(620, now + 1.6);
+    bp.frequency.exponentialRampToValueAtTime(165, now + dur);
+
+    // Low turbine rumble layer
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + dur);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.55, now + 1.55);
+    gain.gain.linearRampToValueAtTime(0.42, now + 2.3);
+    gain.gain.exponentialRampToValueAtTime(0.008, now + dur);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.01, now);
+    oscGain.gain.linearRampToValueAtTime(0.14, now + 1.55);
+    oscGain.gain.exponentialRampToValueAtTime(0.005, now + dur);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.connect(lp);
+    lp.connect(oscGain);
+    oscGain.connect(this.masterGain);
+
+    src.start(now);
+    osc.start(now);
+    src.stop(now + dur);
+    osc.stop(now + dur);
+  }
+
+  /**
+   * Classic descending falling-bomb whistle right before impact!
+   */
+  playBombWhistle(delaySec = 0) {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime + delaySec;
+    const dur = 0.72;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1180 + Math.random() * 140, now);
+    osc.frequency.exponentialRampToValueAtTime(310, now + dur);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.002, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + dur * 0.65);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + dur);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur);
+  }
 }

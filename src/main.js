@@ -8,6 +8,7 @@ import { GameWorld } from './world.js';
 import { RtsInputController } from './controls.js';
 import { Minimap } from './minimap.js';
 import { VfxSystem } from './vfx.js';
+import { AirstrikeSystem } from './airstrike.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wrapAngle = (a) => {
@@ -32,6 +33,9 @@ class DefiladeArmorGame {
     this.highQuality = true;
     this.tacticalPaused = false;
     this.attackMoveArmed = false;
+    this.airstrikeArmed = false;
+    this.airstrikeOrigin = null;
+    this.airstrikeYaw = 0;
     this.directUnit = null; // non-null when in F5 Direct Control mode
 
     this.sound = new SoundManager();
@@ -157,6 +161,7 @@ class DefiladeArmorGame {
     this.scene.add(new THREE.Mesh(skyGeo, this.skyMat));
 
     this.vfx = new VfxSystem(this.scene);
+    this.airstrike = new AirstrikeSystem(this.scene, this.vfx, this.sound, (pos) => this._handleAirstrikeBombImpact(pos));
 
     const onResize = () => {
       const w = window.innerWidth;
@@ -249,6 +254,8 @@ class DefiladeArmorGame {
       cmdAmmoT: document.getElementById('cmd-ammo-t'),
       cmdRepair: document.getElementById('cmd-repair'),
       cmdRepairT: document.getElementById('cmd-repair-t'),
+      cmdAirstrike: document.getElementById('cmd-airstrike'),
+      cmdAirstrikeT: document.getElementById('cmd-airstrike-t'),
       cmdDirect: document.getElementById('cmd-direct'),
       cmdDirectT: document.getElementById('cmd-direct-t'),
       cmdTouchMode: document.getElementById('cmd-touch-mode'),
@@ -343,6 +350,7 @@ class DefiladeArmorGame {
     this.el.cmdStop.addEventListener('click', () => this._stopSelected());
     this.el.cmdAmmo.addEventListener('click', () => this._toggleSelectedAmmo());
     this.el.cmdRepair.addEventListener('click', () => this._repairSelected());
+    this.el.cmdAirstrike.addEventListener('click', () => this._armAirstrike());
     this.el.cmdDirect.addEventListener('click', () => this._toggleDirectControl());
     this.el.cmdTouchMode.addEventListener('click', () => {
       this.input.touchCommandMode = !this.input.touchCommandMode;
@@ -363,6 +371,7 @@ class DefiladeArmorGame {
       isActive: () => this.state === 'playing',
       isDirectControl: () => Boolean(this.directUnit),
       isAttackMoveArmed: () => this.attackMoveArmed,
+      isAirstrikeArmed: () => this.airstrikeArmed,
       onFirstGesture: () => this.sound.unlock(),
       onLeftClick: (x, y, shift) => this._handleLeftClick(x, y, shift),
       onBoxSelect: (x1, y1, x2, y2, shift) => this._handleBoxSelect(x1, y1, x2, y2, shift),
@@ -412,6 +421,54 @@ class DefiladeArmorGame {
         this.attackMoveArmed = false;
         this.canvas.classList.remove('attack-cursor');
         this.el.cmdAttackMove.classList.remove('active');
+      },
+      onArmAirstrike: () => this._armAirstrike(),
+      onCancelAirstrike: () => this._cancelAirstrike(),
+      onAirstrikeHover: (x, y) => {
+        const pt = this._screenToGround(x, y);
+        if (pt) this.airstrike.showPreview(pt.x, pt.z, this.camYaw);
+      },
+      onAirstrikeDragStart: (x, y) => {
+        const pt = this._screenToGround(x, y);
+        if (pt) {
+          this.airstrikeOrigin = pt.clone();
+          this.airstrikeYaw = this.camYaw;
+          this.airstrike.showPreview(pt.x, pt.z, this.airstrikeYaw);
+        }
+      },
+      onAirstrikeDragMove: (x, y) => {
+        if (!this.airstrikeOrigin) return;
+        const pt = this._screenToGround(x, y);
+        if (!pt) return;
+        const dx = pt.x - this.airstrikeOrigin.x;
+        const dz = pt.z - this.airstrikeOrigin.z;
+        if (Math.hypot(dx, dz) > 4.0) {
+          this.airstrikeYaw = Math.atan2(-dx, -dz);
+        }
+        this.airstrike.showPreview(this.airstrikeOrigin.x, this.airstrikeOrigin.z, this.airstrikeYaw);
+      },
+      onAirstrikeConfirm: (x, y) => {
+        if (!this.airstrikeOrigin) {
+          const pt = this._screenToGround(x, y);
+          if (pt) this._confirmAirstrikeAt(pt.x, pt.z, this.camYaw);
+          else this._cancelAirstrike();
+          return;
+        }
+        const pt = this._screenToGround(x, y);
+        let yaw = this.airstrikeYaw;
+        if (pt) {
+          const dx = pt.x - this.airstrikeOrigin.x;
+          const dz = pt.z - this.airstrikeOrigin.z;
+          if (Math.hypot(dx, dz) > 4.0) yaw = Math.atan2(-dx, -dz);
+        }
+        const { x: tx, z: tz } = this.airstrikeOrigin;
+        this.airstrikeOrigin = null;
+        this._confirmAirstrikeAt(tx, tz, yaw);
+      },
+      onAirstrikeTap: (x, y) => {
+        const pt = this._screenToGround(x, y);
+        if (pt) this._confirmAirstrikeAt(pt.x, pt.z, this.camYaw);
+        else this._cancelAirstrike();
       },
       onTouchTap: (x, y, cmdMode) => {
         // First check if user tapped an ally unit
@@ -467,6 +524,8 @@ class DefiladeArmorGame {
       onEscape: () => {
         if (this.directUnit) {
           this._toggleDirectControl();
+        } else if (this.airstrikeArmed) {
+          this._cancelAirstrike();
         } else if (this.attackMoveArmed) {
           this.attackMoveArmed = false;
           this.canvas.classList.remove('attack-cursor');
@@ -742,6 +801,7 @@ class DefiladeArmorGame {
     this.el.platesLayer.innerHTML = '';
     this.unitPlates.clear();
     this.vfx.clearAll();
+    this.airstrike?.clearAll();
   }
 
   _clearOrderLines() {
@@ -856,6 +916,9 @@ class DefiladeArmorGame {
     this.reinforceCharges = 0;
     this.tacticalPaused = false;
     this.attackMoveArmed = false;
+    this.airstrikeArmed = false;
+    this.airstrikeOrigin = null;
+    if (this.airstrike) this.airstrike.cooldown = 0;
     this.directUnit = null;
 
     this.state = 'playing';
@@ -866,6 +929,9 @@ class DefiladeArmorGame {
     this.el.directReticle.classList.add('hidden');
     this.el.btnTacPause.classList.remove('active');
     this.el.cmdDirect.classList.remove('active');
+    this.el.cmdAirstrike.classList.remove('active');
+    this.el.cmdAttackMove.classList.remove('active');
+    this.canvas.classList.remove('attack-cursor');
     this.el.hudModeLabel.textContent = this.mode === 'wave' ? '波次' : '演练';
 
     this._buildPlatoonCards();
@@ -1132,10 +1198,87 @@ class DefiladeArmorGame {
 
   _armAttackMove() {
     if (this._getSelectedAllies().length === 0) return;
+    if (this.airstrikeArmed) this._cancelAirstrike();
     this.attackMoveArmed = !this.attackMoveArmed;
     this.canvas.classList.toggle('attack-cursor', this.attackMoveArmed);
     this.el.cmdAttackMove.classList.toggle('active', this.attackMoveArmed);
     if (this.attackMoveArmed) this._toast('左键点击目标区域下达【攻击推进】指令');
+  }
+
+  _armAirstrike() {
+    if (this.state !== 'playing' || this.directUnit) return;
+    if (this.airstrikeArmed) {
+      this._cancelAirstrike();
+      return;
+    }
+    if (!this.airstrike.canCall()) {
+      this._toast(`轰炸机编队正在重新装弹，剩余 ${Math.ceil(this.airstrike.cooldown)} 秒`);
+      return;
+    }
+    if (this.attackMoveArmed) {
+      this.attackMoveArmed = false;
+      this.el.cmdAttackMove.classList.remove('active');
+    }
+    this.airstrikeArmed = true;
+    this.airstrikeOrigin = null;
+    this.airstrikeYaw = this.camYaw;
+    this.canvas.classList.add('attack-cursor');
+    this.el.cmdAirstrike.classList.add('active');
+    this.airstrike.showPreview(this.camTargetX, this.camTargetZ, this.camYaw);
+    this._toast('空袭引导就绪：左键点击或按住拖拽指定轰炸走廊方向，右键/ESC 取消');
+  }
+
+  _cancelAirstrike() {
+    this.airstrikeArmed = false;
+    this.airstrikeOrigin = null;
+    this.airstrike?.hidePreview();
+    this.canvas.classList.remove('attack-cursor');
+    this.el.cmdAirstrike.classList.remove('active');
+  }
+
+  _confirmAirstrikeAt(tx, tz, yaw) {
+    if (!this.airstrike.canCall()) {
+      this._cancelAirstrike();
+      return;
+    }
+    this._cancelAirstrike();
+    this.airstrike.callAirstrike(tx, tz, yaw);
+    this._spawnOrderPing(tx, tz, 0xf97316);
+    this._toast('战术轰炸机编队已起飞！正在切入投弹航线（6×500kg 地毯式轰炸）', 'kill');
+  }
+
+  _handleAirstrikeBombImpact(pos) {
+    this.vfx.spawnExplosion(pos, 2.25, 'mortar');
+    this.vfx.spawnDebrisBurst(pos, 16, 0x5c5347, 17, [0.3, 0.85]);
+
+    const distToCam = Math.hypot(pos.x - this.camTargetX, pos.z - this.camTargetZ);
+    if (distToCam < 180) {
+      this.cameraShake = Math.max(this.cameraShake, 0.72);
+    }
+    this.sound.play('impact_ground_he', {
+      volume: 1.25,
+      rate: 0.76,
+      distance: distToCam * 0.65,
+    });
+
+    const blastRadius = 22.0;
+    // Demolish destructible barricades / gates / buildings within 22m
+    for (const d of this.world.destructibles) {
+      if (d.destroyed) continue;
+      const dist = Math.hypot(d.x - pos.x, d.z - pos.z);
+      if (dist < blastRadius + d.radius) {
+        this._damageDestructible(d, 999, pos, false);
+      }
+    }
+    // Obliterate hostile vehicles within 22m (friendly units are safe for clean danger-close CAS!)
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const dist = Math.hypot(e.x - pos.x, e.z - pos.z);
+      if (dist < blastRadius) {
+        const dmg = Math.round(580 * (1 - (dist / blastRadius) * 0.62));
+        this._damageUnit(e, dmg, pos, 'HE', null);
+      }
+    }
   }
 
   _stopSelected() {
@@ -1218,6 +1361,7 @@ class DefiladeArmorGame {
     const sel = this._getSelectedAllies();
     const target = sel[0] || this.allies.find((u) => !u.dead);
     if (!target) return;
+    if (this.airstrikeArmed) this._cancelAirstrike();
     if (this.tacticalPaused) this._toggleTacticalPause();
     this._selectOnly(target);
     this.directUnit = target;
@@ -2270,13 +2414,21 @@ class DefiladeArmorGame {
       if (ammoEl) ammoEl.textContent = u.ammoType;
     });
 
-    // Repair & reinforce buttons
+    // Repair, airstrike & reinforce buttons
     if (this.repairCooldown > 0) {
       this.el.cmdRepair.disabled = true;
       this.el.cmdRepairT.textContent = `${Math.ceil(this.repairCooldown)}s`;
     } else {
       this.el.cmdRepair.disabled = false;
       this.el.cmdRepairT.textContent = '应急抢修';
+    }
+
+    if (this.airstrike && !this.airstrike.canCall()) {
+      this.el.cmdAirstrike.disabled = true;
+      this.el.cmdAirstrikeT.textContent = `${Math.ceil(this.airstrike.cooldown)}s`;
+    } else {
+      this.el.cmdAirstrike.disabled = false;
+      this.el.cmdAirstrikeT.textContent = this.airstrikeArmed ? '选定航线' : '轰炸空袭';
     }
 
     const hasDead = this.allies.some((u) => u.dead);
@@ -2288,6 +2440,7 @@ class DefiladeArmorGame {
       enemies: this.enemies,
       pickups: this.pickups,
       destructibles: this.world.destructibles,
+      airstrikes: this.airstrike ? this.airstrike.getRadarInfo() : [],
       camTargetX: this.camTargetX,
       camTargetZ: this.camTargetZ,
       camZoom: this.camZoom,
@@ -2305,6 +2458,7 @@ class DefiladeArmorGame {
         this._updateAllies(dt);
         this._updateEnemies(dt);
         this._updateProjectiles(dt);
+        this.airstrike?.update(dt);
         this.vfx.update(dt);
         this.world?.update(dt);
       }

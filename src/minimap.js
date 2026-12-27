@@ -108,7 +108,7 @@ export class Minimap {
     this.ready = true;
   }
 
-  render({ allies, enemies, pickups, destructibles, camTargetX, camTargetZ, camZoom, camYaw }) {
+  render({ allies, enemies, pickups, destructibles, airstrikes, camTargetX, camTargetZ, camZoom, camYaw }) {
     if (!this.ready) return;
     const ctx = this.ctx;
     ctx.drawImage(this.staticCanvas, 0, 0);
@@ -172,6 +172,37 @@ export class Minimap {
       ctx.lineTo(-4, -3.5);
       ctx.lineTo(-2.2, 0);
       ctx.lineTo(-4, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active Bomber Airstrikes (red target strip + moving amber jet chevron!)
+    for (const st of airstrikes || []) {
+      const [tx, ty] = this.worldToMap(st.tx, st.tz);
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.rotate(-st.yaw);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(-4, -12, 8, 24);
+      ctx.strokeRect(-4, -12, 8, 24);
+      ctx.restore();
+
+      const [bx, by] = this.worldToMap(st.x, st.z);
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(-st.yaw - Math.PI / 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-4, -7);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-4, 7);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#ffffff';

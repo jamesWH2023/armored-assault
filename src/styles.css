@@ -586,6 +586,21 @@ html, body {
   color: #fef3c7;
 }
 
+.cmd-btn.airstrike-btn {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: linear-gradient(160deg, rgba(127, 29, 29, 0.72), rgba(30, 20, 26, 0.88));
+}
+
+.cmd-btn.airstrike-btn .cmd-k {
+  color: #fca5a5;
+}
+
+.cmd-btn.airstrike-btn.active {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.36);
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.45);
+}
+
 .cmd-k {
   font-size: 12px;
   font-weight: 900;

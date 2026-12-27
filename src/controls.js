@@ -32,6 +32,8 @@ export class RtsInputController {
     this.rmbDragging = false;
     this.mmbDown = false;
     this.mmbLast = { x: 0, y: 0 };
+    this.airstrikeDown = false;
+    this.airstrikeStart = { x: 0, y: 0 };
     this.mousePos = { x: 0, y: 0 };
 
     // Touch tracking
@@ -80,6 +82,13 @@ export class RtsInputController {
       }
 
       if (e.button === 0) {
+        // Airstrike target designation (click or drag to set bomber run heading!)
+        if (this.cb.isAirstrikeArmed?.()) {
+          this.airstrikeDown = true;
+          this.airstrikeStart = { x: e.clientX, y: e.clientY };
+          this.cb.onAirstrikeDragStart?.(e.clientX, e.clientY);
+          return;
+        }
         // Attack-Move target click?
         if (this.cb.isAttackMoveArmed?.()) {
           this.cb.onAttackMoveClick?.(e.clientX, e.clientY);
@@ -90,6 +99,10 @@ export class RtsInputController {
         this.lmbStart.x = e.clientX;
         this.lmbStart.y = e.clientY;
       } else if (e.button === 2) {
+        if (this.cb.isAirstrikeArmed?.()) {
+          this.cb.onCancelAirstrike?.();
+          return;
+        }
         if (this.cb.isAttackMoveArmed?.()) {
           this.cb.onCancelAttackMove?.();
         }
@@ -111,6 +124,15 @@ export class RtsInputController {
 
       if (this.cb.isDirectControl?.()) {
         this.directAimDx += dx;
+        return;
+      }
+
+      if (this.cb.isAirstrikeArmed?.()) {
+        if (this.airstrikeDown) {
+          this.cb.onAirstrikeDragMove?.(e.clientX, e.clientY);
+        } else {
+          this.cb.onAirstrikeHover?.(e.clientX, e.clientY);
+        }
         return;
       }
 
@@ -143,6 +165,12 @@ export class RtsInputController {
     window.addEventListener('mouseup', (e) => {
       if (this.cb.isDirectControl?.()) {
         if (e.button === 0) this.directFiring = false;
+        return;
+      }
+
+      if (e.button === 0 && this.airstrikeDown) {
+        this.airstrikeDown = false;
+        this.cb.onAirstrikeConfirm?.(e.clientX, e.clientY);
         return;
       }
 
@@ -250,7 +278,9 @@ export class RtsInputController {
         const pt = this.touches.get(t.identifier);
         this.touches.delete(t.identifier);
         if (this.touches.size === 0 && !this.touchMoved && pt) {
-          if (this.cb.isAttackMoveArmed?.()) {
+          if (this.cb.isAirstrikeArmed?.()) {
+            this.cb.onAirstrikeTap?.(pt.x, pt.y);
+          } else if (this.cb.isAttackMoveArmed?.()) {
             this.cb.onAttackMoveClick?.(pt.x, pt.y);
           } else {
             this.cb.onTouchTap?.(pt.x, pt.y, this.touchCommandMode);
@@ -304,6 +334,8 @@ export class RtsInputController {
           this.cb.onToggleAmmo?.();
         } else if (code === 'KeyR') {
           this.cb.onRepairSelected?.();
+        } else if (code === 'KeyB') {
+          this.cb.onArmAirstrike?.();
         } else if (code === 'KeyC' || code === 'Home') {
           this.cb.onFocusSelected?.();
         }
@@ -363,6 +395,7 @@ export class RtsInputController {
     this.rmbDown = false;
     this.rmbDragging = false;
     this.mmbDown = false;
+    this.airstrikeDown = false;
     this.directFiring = false;
     this.touches.clear();
     this.marqueeEl.classList.add('hidden');
