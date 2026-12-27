@@ -1,0 +1,440 @@
+import * as THREE from 'three';
+
+/**
+ * Tong'an Jiayuan 3D World:
+ * - Instanced foliage (Avenue trees, Garden trees, Hedges in 4 tiny draw calls)
+ * - Exact OBB building collision + sliding physics + ray-OBB line-of-sight
+ * - Interactive destructible urban props (SE Entrance Gate, guardrails, lamps, retail stalls, barricades)
+ * - Road waypoints for enemy AI navigation & safe spawning
+ */
+export class GameWorld {
+  constructor(scene, worldData) {
+    this.scene = scene;
+    this.data = worldData;
+    this.obbs = (worldData.obbs || []).map((b) => ({
+      ...b,
+      cos: Math.cos(b.angle),
+      sin: Math.sin(b.angle),
+    }));
+    this.bounds = worldData.bounds || { minX: -260, maxX: 390, minZ: -300, maxZ: 340 };
+    this.destructibles = [];
+    this.destructGroup = new THREE.Group();
+    this.destructGroup.name = 'Destructibles';
+    this.scene.add(this.destructGroup);
+
+    // Key road patrol & combat waypoints along 后湖大道, 东侧干道, and 小区入口广场
+    this.waypoints = [
+      new THREE.Vector3(127, 0, 164),   // SE Entrance junction on 后湖大道
+      new THREE.Vector3(76, 0, 194),    // Houhu Ave mid-east
+      new THREE.Vector3(12, 0, 232),    // Houhu Ave front of Retail strip
+      new THREE.Vector3(-60, 0, 276),   // Houhu Ave mid-west
+      new THREE.Vector3(-135, 0, 322),  // Houhu Ave west
+      new THREE.Vector3(215, 0, 118),   // Houhu Ave east
+      new THREE.Vector3(315, 0, 72),    // East crossroads
+      new THREE.Vector3(346, 0, -24),   // East avenue mid
+      new THREE.Vector3(368, 0, -110),  // East avenue north
+      new THREE.Vector3(78, 0, 92),     // Inside SE entrance lane
+      new THREE.Vector3(18, 0, 132),    // Inside south lane
+      new THREE.Vector3(-42, 0, 152),   // Inside courtyard plaza east
+      new THREE.Vector3(-118, 0, 158),  // South garden roundabout
+      new THREE.Vector3(-102, 0, 93),   // Fountain roundabout
+    ];
+
+    this._buildInstancedFoliage();
+    this.resetDestructibles();
+  }
+
+  _buildInstancedFoliage() {
+    const ave = this.data.treesAvenue || [];
+    const gar = this.data.treesGarden || [];
+    const hdg = this.data.hedges || [];
+    const allTrees = [
+      ...ave.map((t) => ({ x: t[0], z: t[1], s: t[2] * 1.12, r: t[3], ave: true })),
+      ...gar.map((t) => ({ x: t[0], z: t[1], s: t[2] * 0.92, r: t[3], ave: false })),
+    ];
+
+    const dummy = new THREE.Object3D();
+
+    if (allTrees.length > 0) {
+      // Single instanced draw call for all tree trunks
+      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 3.2, 6);
+      trunkGeo.translate(0, 1.6, 0);
+      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4f3a });
+      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, allTrees.length);
+
+      // Single instanced draw call for all tree canopies (with per-instance color variety!)
+      const crownGeo = new THREE.DodecahedronGeometry(2.35, 0);
+      crownGeo.scale(1.0, 1.15, 1.0);
+      crownGeo.translate(0, 4.7, 0);
+      const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, allTrees.length);
+
+      const paletteAve = [new THREE.Color(0x3a6b40), new THREE.Color(0x477d46), new THREE.Color(0x2f5e39)];
+      const paletteGar = [new THREE.Color(0x528844), new THREE.Color(0x669b48), new THREE.Color(0x43733e)];
+
+      allTrees.forEach((t, i) => {
+        const sc = Math.max(0.65, Math.min(1.55, t.s || 1));
+        dummy.position.set(t.x, 0.12, t.z);
+        dummy.rotation.set(0, t.r || 0, 0);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, dummy.matrix);
+        crownInst.setMatrixAt(i, dummy.matrix);
+        const pal = t.ave ? paletteAve : paletteGar;
+        crownInst.setColorAt(i, pal[i % pal.length]);
+      });
+
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownInst.instanceMatrix.needsUpdate = true;
+      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+      trunkInst.frustumCulled = false;
+      crownInst.frustumCulled = false;
+      this.scene.add(trunkInst, crownInst);
+    }
+
+    if (hdg.length > 0) {
+      const hedgeGeo = new THREE.BoxGeometry(2.1, 0.85, 0.95);
+      hedgeGeo.translate(0, 0.48, 0);
+      const hedgeMat = new THREE.MeshLambertMaterial({ color: 0x3f7541 });
+      const hedgeInst = new THREE.InstancedMesh(hedgeGeo, hedgeMat, hdg.length);
+      hdg.forEach((h, i) => {
+        const sc = Math.max(0.6, Math.min(1.4, h[2] || 1));
+        dummy.position.set(h[0], 0.1, h[1]);
+        dummy.rotation.set(0, h[3] || 0, 0);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        hedgeInst.setMatrixAt(i, dummy.matrix);
+      });
+      hedgeInst.instanceMatrix.needsUpdate = true;
+      hedgeInst.frustumCulled = false;
+      this.scene.add(hedgeInst);
+    }
+  }
+
+  resetDestructibles() {
+    // Clear existing meshes cleanly
+    while (this.destructGroup.children.length > 0) {
+      const ch = this.destructGroup.children[0];
+      this.destructGroup.remove(ch);
+      ch.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+    this.destructibles = [];
+
+    const addProp = ({ id, name, x, z, radius, hp, ramMass, color, sound, buildMesh, debrisCount = 10, angle = 0 }) => {
+      const group = buildMesh();
+      group.position.set(x, 0.12, z);
+      group.rotation.y = angle;
+      this.destructGroup.add(group);
+      this.destructibles.push({
+        id,
+        name,
+        x,
+        z,
+        radius,
+        hp,
+        maxHp: hp,
+        ramMass,
+        color,
+        sound,
+        debrisCount,
+        mesh: group,
+        destroyed: false,
+      });
+    };
+
+    const concreteMat = () => new THREE.MeshLambertMaterial({ color: 0xb8b2a6 });
+    const slateMat = () => new THREE.MeshLambertMaterial({ color: 0x4b5563 });
+    const redMat = () => new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+    const steelMat = () => new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.35 });
+    const brickMat = () => new THREE.MeshLambertMaterial({ color: 0xa65d47 });
+    const awningMat = () => new THREE.MeshLambertMaterial({ color: 0xd97706 });
+    const glassMat = () => new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.2, roughness: 0.15, transparent: true, opacity: 0.72 });
+
+    // 1. Iconic SE Community Entrance Gate (同安家园东南门道闸与门楼)
+    const gateAngle = 0.56;
+    addProp({
+      id: 'se_gate',
+      name: '小区东南门道闸门楼',
+      x: 112,
+      z: 144,
+      radius: 5.5,
+      hp: 260,
+      ramMass: 18,
+      color: 0xb8b2a6,
+      sound: 'ramming_gate_collapse',
+      debrisCount: 18,
+      angle: gateAngle,
+      buildMesh: () => {
+        const g = new THREE.Group();
+        const pL = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), concreteMat());
+        pL.position.set(-4.8, 2.4, 0);
+        const pR = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), concreteMat());
+        pR.position.set(4.8, 2.4, 0);
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.9, 2.8), slateMat());
+        canopy.position.set(0, 5.1, 0);
+        const boom = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.22, 0.22), redMat());
+        boom.position.set(0, 1.15, 0.5);
+        const booth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.0), glassMat());
+        booth.position.set(-2.5, 1.3, 0);
+        g.add(pL, pR, canopy, boom, booth);
+        return g;
+      },
+    });
+
+    // 2. Roadside Concrete & Steel Barricades along Houhu Avenue (后湖大道掩体路障)
+    const barricades = [
+      [94, 182, 0.54],
+      [54, 206, 0.54],
+      [14, 228, 0.54],
+      [-28, 254, 0.54],
+      [168, 140, 0.48],
+      [234, 108, 0.45],
+      [286, 84, 0.45],
+      [62, 114, -0.9],
+      [-64, 154, 0.2],
+    ];
+    barricades.forEach(([x, z, ang], i) => {
+      addProp({
+        id: `barricade_${i}`,
+        name: '混凝土路障与护栏',
+        x,
+        z,
+        radius: 3.1,
+        hp: 150,
+        ramMass: 15,
+        color: 0x9ca3af,
+        sound: 'building_hit_collapse',
+        debrisCount: 10,
+        angle: ang,
+        buildMesh: () => {
+          const g = new THREE.Group();
+          for (let k = -1; k <= 1; k++) {
+            const blk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 0.85), concreteMat());
+            blk.position.set(k * 2.0, 0.58, 0);
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.24, 0.88), redMat());
+            stripe.position.set(k * 2.0, 0.92, 0);
+            g.add(blk, stripe);
+          }
+          return g;
+        },
+      });
+    });
+
+    // 3. Urban Streetlamps along Houhu Avenue (可撞断路灯)
+    const lamps = [
+      [138, 168],
+      [88, 198],
+      [38, 226],
+      [-12, 256],
+      [-66, 288],
+      [194, 138],
+      [252, 110],
+      [310, 82],
+    ];
+    lamps.forEach(([x, z], i) => {
+      addProp({
+        id: `lamp_${i}`,
+        name: '城市路灯杆',
+        x,
+        z,
+        radius: 1.5,
+        hp: 55,
+        ramMass: 8,
+        color: 0x64748b,
+        sound: 'ramming_gate_collapse',
+        debrisCount: 6,
+        buildMesh: () => {
+          const g = new THREE.Group();
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 7.2, 6), steelMat());
+          pole.position.set(0, 3.6, 0);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 0.14), steelMat());
+          arm.position.set(1.0, 7.1, 0);
+          const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.2, 0.35), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+          head.position.set(1.9, 6.96, 0);
+          g.add(pole, arm, head);
+          return g;
+        },
+      });
+    });
+
+    // 4. Destructible Retail Storefront Canopies & Glass Pavilions (沿街商铺棚架与玻璃展亭)
+    const stalls = [
+      [82, 144, 0.54],
+      [48, 164, 0.54],
+      [10, 186, 0.54],
+      [-28, 208, 0.54],
+    ];
+    stalls.forEach(([x, z, ang], i) => {
+      addProp({
+        id: `retail_bay_${i}`,
+        name: '临街商铺雨棚与玻璃幕墙',
+        x,
+        z,
+        radius: 4.5,
+        hp: 220,
+        ramMass: 28,
+        color: 0xc87958,
+        sound: 'building_hit_collapse',
+        debrisCount: 16,
+        angle: ang,
+        buildMesh: () => {
+          const g = new THREE.Group();
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 1.4), brickMat());
+          wall.position.set(0, 1.8, -0.8);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(6.6, 2.8, 0.25), glassMat());
+          glass.position.set(0, 1.45, 0.45);
+          const awning = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.35, 3.2), awningMat());
+          awning.position.set(0, 3.65, 0.8);
+          awning.rotation.x = 0.18;
+          g.add(wall, glass, awning);
+          return g;
+        },
+      });
+    });
+
+    // 5. Low Brick Courtyard Walls (小区红砖矮墙)
+    const walls = [
+      [102, 122, -0.5],
+      [34, 152, 0.52],
+      [-86, 178, 0.48],
+      [158, 120, 0.45],
+    ];
+    walls.forEach(([x, z, ang], i) => {
+      addProp({
+        id: `brickwall_${i}`,
+        name: '小区砖砌矮墙',
+        x,
+        z,
+        radius: 3.6,
+        hp: 170,
+        ramMass: 20,
+        color: 0xa65d47,
+        sound: 'building_hit_collapse',
+        debrisCount: 12,
+        angle: ang,
+        buildMesh: () => {
+          const g = new THREE.Group();
+          const w = new THREE.Mesh(new THREE.BoxGeometry(7.0, 1.9, 0.7), brickMat());
+          w.position.set(0, 0.95, 0);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.24, 0.95), concreteMat());
+          cap.position.set(0, 1.98, 0);
+          g.add(w, cap);
+          return g;
+        },
+      });
+    });
+  }
+
+  /**
+   * Resolve circle vs all building OBBs + playable map bounds + Huangxiao River barrier.
+   * Returns { x, z, hitWall }.
+   */
+  resolveVehiclePosition(x, z, radius) {
+    let nx = Math.max(this.bounds.minX + 10, Math.min(this.bounds.maxX - 10, x));
+    let nz = Math.max(this.bounds.minZ + 10, Math.min(this.bounds.maxZ - 10, z));
+    let hitWall = nx !== x || nz !== z;
+
+    // Keep out of Huangxiao River (NW diagonal corridor: x + z < -255 approximately)
+    // River polyline runs roughly along (-352, 73) -> (-205, -79) -> (-28, -241) -> (154, -391)
+    const riverPlane = nx + nz;
+    if (riverPlane < -248) {
+      const push = (-248 - riverPlane) * 0.5;
+      nx += push;
+      nz += push;
+      hitWall = true;
+    }
+
+    // Building OBB circle-box pushout (2 iterations for crisp corners)
+    for (let iter = 0; iter < 2; iter++) {
+      for (let i = 0; i < this.obbs.length; i++) {
+        const b = this.obbs[i];
+        const dx = nx - b.cx;
+        const dz = nz - b.cz;
+        // Fast bounding-sphere reject
+        const maxR = b.hw + b.hd + radius;
+        if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+
+        // Transform into OBB local frame
+        const lx = dx * b.cos + dz * b.sin;
+        const lz = -dx * b.sin + dz * b.cos;
+
+        const clx = Math.max(-b.hw, Math.min(b.hw, lx));
+        const clz = Math.max(-b.hd, Math.min(b.hd, lz));
+        const ox = lx - clx;
+        const oz = lz - clz;
+        const distSq = ox * ox + oz * oz;
+
+        if (distSq < radius * radius) {
+          let pushLx = 0;
+          let pushLz = 0;
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            const pen = radius - dist;
+            pushLx = (ox / dist) * pen;
+            pushLz = (oz / dist) * pen;
+          } else {
+            // Inside box: push out along shallowest axis
+            const penX = b.hw - Math.abs(lx);
+            const penZ = b.hd - Math.abs(lz);
+            if (penX < penZ) {
+              pushLx = (lx >= 0 ? 1 : -1) * (penX + radius);
+            } else {
+              pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius);
+            }
+          }
+          // Rotate push back to world frame
+          nx += pushLx * b.cos - pushLz * b.sin;
+          nz += pushLx * b.sin + pushLz * b.cos;
+          hitWall = true;
+        }
+      }
+    }
+
+    return { x: nx, z: nz, hitWall };
+  }
+
+  /**
+   * Check whether a 3D point hits any building OBB (for shells & line-of-sight).
+   */
+  hitsBuilding(x, y, z, pad = 0.25) {
+    for (let i = 0; i < this.obbs.length; i++) {
+      const b = this.obbs[i];
+      if (y > b.h + 0.5) continue;
+      const dx = x - b.cx;
+      const dz = z - b.cz;
+      const maxR = b.hw + b.hd + pad;
+      if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+      const lx = dx * b.cos + dz * b.sin;
+      const lz = -dx * b.sin + dz * b.cos;
+      if (Math.abs(lx) <= b.hw + pad && Math.abs(lz) <= b.hd + pad) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  hasLineOfSight(ax, az, bx, bz, y = 2.1) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    const steps = Math.max(2, Math.ceil(dist / 5.5));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (this.hitsBuilding(ax + dx * t, y, az + dz * t, -0.2)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  isClearSpawn(x, z, radius = 4.2) {
+    const res = this.resolveVehiclePosition(x, z, radius);
+    return !res.hitWall;
+  }
+}
