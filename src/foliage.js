@@ -1,3 +1,4 @@
+import { seat } from './terrain.js';
 import * as THREE from 'three';
 
 /**
@@ -871,7 +872,7 @@ function attachBotanicalShader(mat, windUniform, strength = 0.14) {
 }
 
 // ==================== 6. MAIN BIOME VEGETATION BUILDER ====================
-export function buildRealisticVegetation(scene, worldData, castShadows = true) {
+export function buildRealisticVegetation(scene, worldData, castShadows = true, height = () => 0) {
   const aveRaw = worldData.treesAvenue || [];
   const garRaw = worldData.treesGarden || [];
   const hdgRaw = worldData.hedges || [];
@@ -922,7 +923,7 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
 
     items.forEach((t, i) => {
       const sc = Math.max(0.72, Math.min(1.48, (t[2] || 1) * scaleMult * (0.90 + rng() * 0.24)));
-      dummy.position.set(t[0], 0.09, t[1]);
+      dummy.position.set(t[0], height(t[0],t[1]) + 0.09, t[1]);
       dummy.rotation.set((rng() - 0.5) * 0.06, (t[3] || 0) + rng() * 6.28, (rng() - 0.5) * 0.06);
       dummy.scale.set(sc, sc * (0.92 + rng() * 0.20), sc);
       dummy.updateMatrix();
@@ -1069,7 +1070,7 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
 
     hdgRaw.forEach((h, i) => {
       const sc = Math.max(0.65, Math.min(1.4, (h[2] || 1) * (0.90 + rng() * 0.25)));
-      dummy.position.set(h[0], 0.08, h[1]);
+      dummy.position.set(h[0], height(h[0],h[1]) + 0.08, h[1]);
       dummy.rotation.set(0, (h[3] || 0) + (rng() - 0.5) * 0.35, 0);
       dummy.scale.set(sc * 1.18, sc * (0.85 + rng() * 0.32), sc * 1.08);
       dummy.updateMatrix();
@@ -1096,8 +1097,7 @@ export function buildRealisticVegetation(scene, worldData, castShadows = true) {
     });
     const discInst = new THREE.InstancedMesh(discGeo, discMat, shadowDiscs.length);
     shadowDiscs.forEach((s, i) => {
-      dummy.position.set(s.x, 0.165, s.z);
-      dummy.rotation.set(0, 0, 0);
+      seat(dummy, height, s.x, s.z, 0, 0.165);
       dummy.scale.set(s.r, 1, s.r);
       dummy.updateMatrix();
       discInst.setMatrixAt(i, dummy.matrix);

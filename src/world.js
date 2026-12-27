@@ -1,3 +1,4 @@
+import { seat, makeHeight } from './terrain.js';
 import * as THREE from 'three';
 import { buildRealisticVegetation } from './foliage.js';
 
@@ -9,12 +10,14 @@ import { buildRealisticVegetation } from './foliage.js';
  * - Road waypoints for enemy AI navigation & safe spawning
  */
 export class GameWorld {
-  constructor(scene, worldData, castTreeShadows = true) {
+  constructor(scene, worldData, castTreeShadows = true, height = makeHeight(!!worldData.riverBarrier)) {
+    this.height = height;
     this.scene = scene;
     this.data = worldData;
     this.castTreeShadows = castTreeShadows;
     this.obbs = (worldData.obbs || []).map((b) => ({
       ...b,
+      base: height(b.cx,b.cz),
       cos: Math.cos(b.angle),
       sin: Math.sin(b.angle),
     }));
@@ -52,7 +55,7 @@ export class GameWorld {
   }
 
   _buildInstancedFoliage() {
-    this.foliage = buildRealisticVegetation(this.scene, this.data, this.castTreeShadows);
+    this.foliage = buildRealisticVegetation(this.scene, this.data, this.castTreeShadows, this.height);
   }
 
   update(dt) {
@@ -92,8 +95,7 @@ export class GameWorld {
 
     const addProp = ({ id, name, x, z, radius, hp, ramMass, color, sound, buildMesh, debrisCount = 10, angle = 0 }) => {
       const group = buildMesh();
-      group.position.set(x, 0.12, z);
-      group.rotation.y = angle;
+      seat(group, this.height, x, z, angle, 0.12);
       this.destructGroup.add(group);
       this.destructibles.push({
         id,
@@ -407,7 +409,7 @@ export class GameWorld {
   hitsBuilding(x, y, z, pad = 0.25) {
     for (let i = 0; i < this.obbs.length; i++) {
       const b = this.obbs[i];
-      if (y > b.h + 0.5) continue;
+      if (y > b.base + b.h + 0.5) continue;
       const dx = x - b.cx;
       const dz = z - b.cz;
       const maxR = b.hw + b.hd + pad;
@@ -425,10 +427,12 @@ export class GameWorld {
     const dx = bx - ax;
     const dz = bz - az;
     const dist = Math.hypot(dx, dz);
-    const steps = Math.max(2, Math.ceil(dist / 5.5));
+    const steps = Math.max(2, Math.ceil(dist / 3));
+    const start = this.height(ax,az) + y, end = this.height(bx,bz) + 1.5;
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
-      if (this.hitsBuilding(ax + dx * t, y, az + dz * t, -0.2)) {
+      const x = ax + dx*t, z = az + dz*t, level = start + (end-start)*t;
+      if (level <= this.height(x,z) + 0.16 || this.hitsBuilding(x, level, z, -0.2)) {
         return false;
       }
     }

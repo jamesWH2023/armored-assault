@@ -1,3 +1,4 @@
+import { seat } from './terrain.js';
 import * as THREE from 'three';
 
 /**
@@ -305,7 +306,7 @@ export class VfxSystem {
       blending: THREE.AdditiveBlending,
     });
     const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.position.set(pos.x, 0.24, pos.z);
+    seat(mesh, this.height, pos.x, pos.z, 0, 0.24);
     mesh.scale.setScalar(0.8);
     this.scene.add(mesh);
     this.rings.push({ mesh, life, maxLife: life, maxScale, baseOpacity: opacity });
@@ -324,8 +325,7 @@ export class VfxSystem {
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(this.decalGeo, mat);
-    mesh.position.set(pos.x, 0.175 + Math.random() * 0.01, pos.z);
-    mesh.rotation.y = Math.random() * Math.PI * 2;
+    seat(mesh, this.height, pos.x, pos.z, Math.random()*Math.PI*2, 0.205);
     mesh.scale.setScalar(radius * 2.1);
     this.scene.add(mesh);
     this.scorchDecals.push(mesh);
@@ -679,7 +679,8 @@ export class VfxSystem {
       s.vel.z *= damp;
       s.vel.y = s.vel.y * damp + s.gravity * dt;
       s.sprite.position.addScaledVector(s.vel, dt);
-      if (s.sprite.position.y < 0.3) s.sprite.position.y = 0.3;
+      const p = s.sprite.position;
+      p.y = Math.max(p.y, this.height(p.x,p.z)+0.3);
 
       const easeOut = 1 - Math.pow(1 - t, 2.2);
       const sc = s.sizeStart + (s.sizeEnd - s.sizeStart) * easeOut;
@@ -704,8 +705,9 @@ export class VfxSystem {
       }
       sp.vel.y -= 24.0 * dt;
       sp.mesh.position.addScaledVector(sp.vel, dt);
-      if (sp.mesh.position.y < 0.16) {
-        sp.mesh.position.y = 0.16;
+      const floor = this.height(sp.mesh.position.x,sp.mesh.position.z)+0.16;
+      if (sp.mesh.position.y < floor) {
+        sp.mesh.position.y = floor;
         sp.vel.y = -sp.vel.y * 0.42;
         sp.vel.x *= 0.72;
         sp.vel.z *= 0.72;
@@ -743,14 +745,15 @@ export class VfxSystem {
         this.debris.splice(i, 1);
         continue;
       }
-      if (d.mesh.position.y > d.halfY + 0.16 || Math.abs(d.vel.y) > 0.25) {
+      const floor = () => this.height(d.mesh.position.x,d.mesh.position.z) + d.halfY;
+      if (d.mesh.position.y > floor() + 0.16 || Math.abs(d.vel.y) > 0.25) {
         d.vel.y -= 21.0 * dt;
         d.mesh.position.addScaledVector(d.vel, dt);
         d.mesh.rotation.x += d.rotVel.x * dt;
         d.mesh.rotation.y += d.rotVel.y * dt;
         d.mesh.rotation.z += d.rotVel.z * dt;
-        if (d.mesh.position.y <= d.halfY + 0.14) {
-          d.mesh.position.y = d.halfY + 0.14;
+        if (d.mesh.position.y <= floor() + 0.14) {
+          d.mesh.position.y = floor() + 0.14;
           d.vel.y = -d.vel.y * 0.34;
           d.vel.x *= 0.62;
           d.vel.z *= 0.62;

@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { VEHICLES, getVehicleConfig } from './vehicles.js';
 import { SoundManager } from './audio.js';
+import { shapeMap, seat, drive } from './terrain.js';
 import { GameWorld } from './world.js';
 import { RtsInputController } from './controls.js';
 import { Minimap } from './minimap.js';
@@ -79,7 +80,7 @@ class DefiladeArmorGame {
     this.facingDragAngle = 0;
 
     this.raycaster = new THREE.Raycaster();
-    this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.14);
+
 
     this._initRendererAndScene();
     this._initTacticalOverlays();
@@ -181,7 +182,7 @@ class DefiladeArmorGame {
     this.scene.add(this.overlayGroup);
 
     // Firing range ring around primary selected unit
-    const rangeGeo = new THREE.RingGeometry(138, 140, 64);
+    const rangeGeo = new THREE.RingGeometry(138, 140, 192);
     rangeGeo.rotateX(-Math.PI / 2);
     this.rangeRing = new THREE.Mesh(
       rangeGeo,
@@ -390,8 +391,7 @@ class DefiladeArmorGame {
         const dz = pt.z - this.facingDragOrigin.z;
         if (Math.hypot(dx, dz) > 2.0) {
           this.facingDragAngle = Math.atan2(-dx, -dz);
-          this.facingPreview.position.set(this.facingDragOrigin.x, 0.35, this.facingDragOrigin.z);
-          this.facingPreview.rotation.y = this.facingDragAngle;
+          seat(this.facingPreview, this.height, this.facingDragOrigin.x, this.facingDragOrigin.z, this.facingDragAngle, 0.35);
           this.facingPreview.visible = true;
         }
       },
@@ -655,7 +655,9 @@ class DefiladeArmorGame {
 
     this.activeMapScene = entry.glbScene;
     this.scene.add(this.activeMapScene);
-    this.world = new GameWorld(this.scene, entry.worldData, this.isDesktop);
+    entry.height ??= shapeMap(entry.glbScene, entry.worldData);
+    this.height = this.vfx.height = this.airstrike.height = entry.height;
+    this.world = new GameWorld(this.scene, entry.worldData, this.isDesktop, this.height);
     this.minimap.bakeStatic(entry.worldData);
 
     // Update atmospheric sky / fog / sun palette per map!
@@ -765,8 +767,7 @@ class DefiladeArmorGame {
     VEHICLES.forEach((v, i) => {
       const rig = this._cloneVehicleRig(v.id, 'ally');
       const sp = spots[i] || spots[0];
-      rig.root.position.set(sp[0], 0.14, sp[1]);
-      rig.root.rotation.y = sp[2];
+      seat(rig.root, this.height, sp[0], sp[1], sp[2]);
       if (v.isMortar && rig.gunPivot) {
         rig.gunPivot.rotation.x = 0.62;
       }
@@ -859,8 +860,7 @@ class DefiladeArmorGame {
   _spawnAllyUnit(vehicleId, slot, x, z, yaw) {
     const cfg = getVehicleConfig(vehicleId);
     const rig = this._cloneVehicleRig(vehicleId, 'ally');
-    rig.root.position.set(x, 0.14, z);
-    rig.root.rotation.y = yaw;
+    seat(rig.root, this.height, x, z, yaw);
     this.scene.add(rig.root);
 
     const unit = {
@@ -1058,11 +1058,29 @@ class DefiladeArmorGame {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const hit = new THREE.Vector3();
-    return this.raycaster.ray.intersectPlane(this.groundPlane, hit) ? hit : null;
+    const ray = this.raycaster.ray;
+    if (!this.height || ray.direction.y >= -0.001) return null;
+    // Find the nearest crossing before refinement so shallow rays cannot pick behind a ridge.
+    const far = Math.min(this.camera.far, (ray.origin.y + 4) / -ray.direction.y);
+    let lo = 0, hi = 0;
+    while (hi < far) {
+      hi = Math.min(hi + 2, far);
+      ray.at(hi, hit);
+      if (hit.y <= this.height(hit.x, hit.z) + 0.14) break;
+      lo = hi;
+    }
+    if (lo === hi) return null;
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo+hi)/2;
+      ray.at(mid, hit);
+      if (hit.y > this.height(hit.x,hit.z) + 0.14) lo = mid;
+      else hi = mid;
+    }
+    return hit;
   }
 
   _projectToScreen(x, y, z) {
-    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    const v = new THREE.Vector3(x, this.height(x,z) + y, z).project(this.camera);
     if (v.z > 1) return null;
     return {
       x: (v.x * 0.5 + 0.5) * window.innerWidth,
@@ -1106,7 +1124,7 @@ class DefiladeArmorGame {
     const geo = new THREE.RingGeometry(1.2, 2.2, 24).rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, 0.34, z);
+    seat(mesh, this.height, x, z, 0, 0.34);
     this.overlayGroup.add(mesh);
     this.orderPings.push({ mesh, life: 0.65, maxLife: 0.65 });
   }
@@ -1469,8 +1487,7 @@ class DefiladeArmorGame {
   _spawnEnemy(vehicleId, x, z, yaw, passive = false) {
     const cfg = getVehicleConfig(vehicleId);
     const rig = this._cloneVehicleRig(vehicleId, 'enemy');
-    rig.root.position.set(x, 0.14, z);
-    rig.root.rotation.y = yaw;
+    seat(rig.root, this.height, x, z, yaw);
     this.scene.add(rig.root);
 
     const hpScale = this.mode === 'free' ? 0.72 : 0.7 + (this.wave - 1) * 0.1;
@@ -1504,14 +1521,28 @@ class DefiladeArmorGame {
     this.enemies.push(unit);
   }
 
+  _levelGun(unit, x, z, dt) {
+    if (unit.cfg.isMortar || !unit.rig.gunPivot) return;
+    const dir = new THREE.Vector3(x-unit.x, this.height(x,z)-this.height(unit.x,unit.z)-0.6, z-unit.z);
+    const he = unit.ammoType === 'HE';
+    const speed = he ? unit.cfg.shellSpeedHE : unit.cfg.shellSpeedAP;
+    dir.y += (he ? 3.5 : 0.9) * dir.lengthSq() / (speed*speed);
+    dir.applyQuaternion(unit.rig.root.quaternion.clone().invert());
+    const pitch = clamp(Math.atan2(dir.y, Math.hypot(dir.x,dir.z)), -0.24, 0.36);
+    unit.gunPitch = THREE.MathUtils.damp(unit.gunPitch || 0, pitch, 9, dt);
+  }
+
   _fireOneRound(shooter, targetPos) {
+    seat(shooter.rig.root, this.height, shooter.x, shooter.z, shooter.yaw);
+    if (shooter.rig.turretPivot) shooter.rig.turretPivot.rotation.y = shooter.turretLocalYaw;
+    if (shooter.rig.gunPivot) shooter.rig.gunPivot.rotation.x = shooter.gunPitch || 0;
     const cfg = shooter.cfg;
     const ammoType = shooter.ammoType || 'AP';
     const muzzleWorld = new THREE.Vector3();
     if (shooter.rig.muzzleTip) {
       shooter.rig.muzzleTip.getWorldPosition(muzzleWorld);
     } else {
-      muzzleWorld.set(shooter.x, 2.5, shooter.z);
+      muzzleWorld.set(shooter.x, this.height(shooter.x,shooter.z) + 2.5, shooter.z);
     }
 
     const aim = targetPos.clone();
@@ -1528,6 +1559,7 @@ class DefiladeArmorGame {
       aim.z += (Math.random() - 0.5) * 1.1;
     }
 
+    aim.y += this.height(aim.x, aim.z);
     let vel;
     let gravity;
     let life = 2.8;
@@ -1548,12 +1580,14 @@ class DefiladeArmorGame {
       // Visual barrage impact warning ring on the ground!
       this._spawnOrderPing(aim.x, aim.z, shooter.team === 'ally' ? 0xf59e0b : 0xef4444);
     } else {
-      const dir = aim.clone().sub(muzzleWorld).normalize();
-      dir.y = clamp(dir.y, -0.22, 0.28);
-      dir.normalize();
       const speed = ammoType === 'HE' ? cfg.shellSpeedHE : cfg.shellSpeedAP;
-      vel = dir.multiplyScalar(speed);
       gravity = ammoType === 'HE' ? -7.0 : -1.8;
+      const dir = aim.clone().sub(muzzleWorld);
+      dir.y -= 0.5 * gravity * dir.lengthSq() / (speed*speed);
+      dir.normalize();
+      dir.y = clamp(dir.y, -0.42, 0.42);
+      dir.normalize();
+      vel = dir.multiplyScalar(speed);
     }
 
     const dmg = ammoType === 'HE' ? cfg.damageHE : cfg.damageAP;
@@ -1623,7 +1657,7 @@ class DefiladeArmorGame {
       d.destroyed = true;
       d.mesh.visible = false;
       this.destructCount++;
-      const pos = impactPos || new THREE.Vector3(d.x, 1.4, d.z);
+      const pos = impactPos || new THREE.Vector3(d.x, this.height(d.x,d.z)+1.4, d.z);
       this.vfx.spawnExplosion(pos, 1.2, 'building');
       this.vfx.spawnDebrisBurst(pos, d.debrisCount, d.color, byRam ? 12 : 16, [0.35, 1.05]);
       const dist = Math.hypot(d.x - this.camTargetX, d.z - this.camTargetZ);
@@ -1688,7 +1722,7 @@ class DefiladeArmorGame {
       });
       if (target.rig.turretPivot) target.rig.turretPivot.rotation.z = 0.2;
 
-      const wp = new THREE.Vector3(target.x, 1.4, target.z);
+      const wp = new THREE.Vector3(target.x, this.height(target.x,target.z)+1.4, target.z);
       this.vfx.spawnExplosion(wp, 1.8, 'kill');
       this.vfx.spawnDebrisBurst(wp, 14, 0x26292e, 14, [0.3, 0.85]);
       this.vfx.addWreckSmoker(wp);
@@ -1717,7 +1751,7 @@ class DefiladeArmorGame {
       new THREE.OctahedronGeometry(1.2, 0),
       new THREE.MeshBasicMaterial({ color: 0x4ade80 }),
     );
-    mesh.position.set(x, 1.5, z);
+    mesh.position.set(x, this.height(x,z)+1.5, z);
     this.scene.add(mesh);
     this.pickups.push({ x, z, mesh, life: 40 });
   }
@@ -1800,9 +1834,9 @@ class DefiladeArmorGame {
       const diff = wrapAngle(targetYaw - unit.yaw);
       unit.yaw = wrapAngle(unit.yaw + clamp(diff, -cfg.turnRate * dt, cfg.turnRate * dt));
       const desiredSpd = Math.abs(diff) < 0.72 ? cfg.maxSpeed * speedScale : cfg.maxSpeed * 0.28;
-      unit.speed += (desiredSpd - unit.speed) * Math.min(1, dt * 4.8);
-      const nx = unit.x - Math.sin(unit.yaw) * unit.speed * dt;
-      const nz = unit.z - Math.cos(unit.yaw) * unit.speed * dt;
+      const travel = drive(unit, desiredSpd, dt, this.height);
+      const nx = unit.x - Math.sin(unit.yaw) * travel;
+      const nz = unit.z - Math.cos(unit.yaw) * travel;
       const res = this.world.resolveVehiclePosition(nx, nz, cfg.radius);
       unit.x = res.x;
       unit.z = res.z;
@@ -1909,29 +1943,28 @@ class DefiladeArmorGame {
       if (this.directUnit === u) {
         const { throttle, steer, aimDx } = this.input.getDirectDriveInput();
         const targetSpd = throttle >= 0 ? throttle * cfg.maxSpeed : throttle * cfg.reverseSpeed;
-        u.speed += (targetSpd - u.speed) * Math.min(1, dt * 5);
         const steerSign = u.speed < -0.5 ? -1 : 1;
         u.yaw = wrapAngle(u.yaw - steer * steerSign * cfg.turnRate * dt);
+        const travel = drive(u, targetSpd, dt, this.height);
         const res = this.world.resolveVehiclePosition(
-          u.x - Math.sin(u.yaw) * u.speed * dt,
-          u.z - Math.cos(u.yaw) * u.speed * dt,
+          u.x - Math.sin(u.yaw) * travel,
+          u.z - Math.cos(u.yaw) * travel,
           cfg.radius,
         );
         u.x = res.x;
         u.z = res.z;
         u.turretLocalYaw = wrapAngle(u.turretLocalYaw - aimDx * 0.0045);
         u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
-        u.statusText = '手动接管';
+        const aimX = u.x - Math.sin(u.turretWorldYaw)*90, aimZ = u.z - Math.cos(u.turretWorldYaw)*90;
+        this._levelGun(u, aimX, aimZ, dt);
+        const grade = Math.round(100*Math.tan(u.rig.root.rotation.x));
+        u.statusText = `${Math.round(u.speed*3.6)} km/h · ${grade>0?'+':''}${grade}%`;
 
         if (u.reloadTimer > 0) u.reloadTimer = Math.max(0, u.reloadTimer - dt);
         if (u.burstRemaining > 0) {
           u.burstTimer -= dt;
           if (u.burstTimer <= 0) {
-            const aimPt = new THREE.Vector3(
-              u.x - Math.sin(u.turretWorldYaw) * 90,
-              1.6,
-              u.z - Math.cos(u.turretWorldYaw) * 90,
-            );
+            const aimPt = new THREE.Vector3(aimX, 1.6, aimZ);
             this._fireOneRound(u, aimPt);
             u.burstRemaining--;
             u.burstTimer = cfg.burstGap;
@@ -2013,6 +2046,7 @@ class DefiladeArmorGame {
             : null;
 
         if (fireGoal) {
+          this._levelGun(u, fireGoal.x, fireGoal.z, dt);
           const desiredWorld = Math.atan2(-(fireGoal.x - u.x), -(fireGoal.z - u.z));
           const desiredLocal = wrapAngle(desiredWorld - u.yaw);
           const diff = wrapAngle(desiredLocal - u.turretLocalYaw);
@@ -2063,7 +2097,7 @@ class DefiladeArmorGame {
         const dist = Math.hypot(u.x - d.x, u.z - d.z);
         if (dist < cfg.radius + d.radius * 0.72) {
           if (Math.abs(u.speed) > 3.5 && cfg.mass >= d.ramMass * 0.7) {
-            this._damageDestructible(d, 999, new THREE.Vector3(d.x, 1.4, d.z), true);
+            this._damageDestructible(d, 999, new THREE.Vector3(d.x, this.height(d.x,d.z)+1.4, d.z), true);
             u.speed *= 0.78;
           } else {
             const push = cfg.radius + d.radius * 0.72 - dist;
@@ -2089,8 +2123,7 @@ class DefiladeArmorGame {
       }
 
       u.recoil = Math.max(0, u.recoil - dt * 1.6);
-      u.rig.root.position.set(u.x, 0.14, u.z);
-      u.rig.root.rotation.y = u.yaw;
+      seat(u.rig.root, this.height, u.x, u.z, u.yaw);
       if (u.rig.turretPivot) u.rig.turretPivot.rotation.y = u.turretLocalYaw;
       if (u.rig.gunPivot) {
         u.rig.gunPivot.position.z = u.rig.gunBaseZ + u.recoil;
@@ -2116,6 +2149,8 @@ class DefiladeArmorGame {
           a.z = ra.z;
           b.x = rb.x;
           b.z = rb.z;
+          seat(a.rig.root, this.height, a.x, a.z, a.yaw);
+          seat(b.rig.root, this.height, b.x, b.z, b.yaw);
         }
       }
     }
@@ -2167,6 +2202,7 @@ class DefiladeArmorGame {
         e.turretLocalYaw = wrapAngle(e.turretLocalYaw + clamp(diff, -e.cfg.turretRate * 0.65 * dt, e.cfg.turretRate * 0.65 * dt));
         e.turretWorldYaw = wrapAngle(e.yaw + e.turretLocalYaw);
 
+        this._levelGun(e, targetAlly.x, targetAlly.z, dt);
         if (e.cfg.isMortar) {
           e.gunPitch = (e.gunPitch || 0.55) + (1.02 - (e.gunPitch || 0.55)) * Math.min(1, dt * 3.0);
         }
@@ -2181,8 +2217,7 @@ class DefiladeArmorGame {
       }
 
       e.recoil = Math.max(0, e.recoil - dt * 1.4);
-      e.rig.root.position.set(e.x, 0.14, e.z);
-      e.rig.root.rotation.y = e.yaw;
+      seat(e.rig.root, this.height, e.x, e.z, e.yaw);
       if (e.rig.turretPivot) e.rig.turretPivot.rotation.y = e.turretLocalYaw;
       if (e.rig.gunPivot) {
         e.rig.gunPivot.position.z = e.rig.gunBaseZ + e.recoil;
@@ -2218,8 +2253,9 @@ class DefiladeArmorGame {
       }
 
       const prevPos = pr.pos.clone();
-      pr.vel.y += pr.gravity * dt;
       pr.pos.addScaledVector(pr.vel, dt);
+      pr.pos.y += 0.5 * pr.gravity * dt * dt;
+      pr.vel.y += pr.gravity * dt;
       pr.mesh.position.copy(pr.pos);
       pr.mesh.lookAt(pr.pos.clone().add(pr.vel));
 
@@ -2233,19 +2269,20 @@ class DefiladeArmorGame {
       }
 
       let hit = false;
-      const steps = 3;
+      const steps = Math.max(3, Math.ceil(prevPos.distanceTo(pr.pos)));
       for (let s = 1; s <= steps; s++) {
         const sp = prevPos.clone().lerp(pr.pos, s / steps);
 
-        if (sp.y <= 0.16) {
-          this._explodeProjectile(pr, new THREE.Vector3(sp.x, 0.2, sp.z), 'ground');
+        const floor = this.height(sp.x,sp.z);
+        if (sp.y <= floor + 0.16) {
+          this._explodeProjectile(pr, new THREE.Vector3(sp.x, floor + 0.2, sp.z), 'ground');
           hit = true;
           break;
         }
 
         for (const d of this.world.destructibles) {
           if (d.destroyed) continue;
-          if (sp.y < 5.8 && Math.hypot(sp.x - d.x, sp.z - d.z) < d.radius + 0.6) {
+          if (sp.y < this.height(d.x,d.z) + 5.8 && Math.hypot(sp.x - d.x, sp.z - d.z) < d.radius + 0.6) {
             this._damageDestructible(d, pr.ammoType === 'HE' ? pr.damage * 1.45 : pr.damage * 0.7, sp, false);
             this._explodeProjectile(pr, sp, 'building');
             hit = true;
@@ -2264,7 +2301,7 @@ class DefiladeArmorGame {
         const targets = pr.team === 'ally' ? this.enemies : this.allies;
         for (const t of targets) {
           if (t.dead) continue;
-          if (sp.y < 3.6 && Math.hypot(sp.x - t.x, sp.z - t.z) < t.cfg.radius + 0.65) {
+          if (sp.y < this.height(t.x,t.z) + 3.6 && Math.hypot(sp.x - t.x, sp.z - t.z) < t.cfg.radius + 0.65) {
             this._damageUnit(t, pr.damage, sp, pr.ammoType, pr.shooter);
             this._applySplash(pr, sp);
             hit = true;
@@ -2337,8 +2374,8 @@ class DefiladeArmorGame {
       const r = this.selectedMapId === 'kyiv' ? 62 : 48;
       this.camera.fov = 44;
       this.camera.updateProjectionMatrix();
-      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, this.selectedMapId === 'kyiv' ? 42 : 34, cz + Math.sin(this.garageOrbit) * r);
-      this.camera.lookAt(cx - (this.selectedMapId === 'kyiv' ? 24 : 0), 1.5, cz);
+      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, this.height(cx,cz) + (this.selectedMapId === 'kyiv' ? 42 : 34), cz + Math.sin(this.garageOrbit) * r);
+      this.camera.lookAt(cx - (this.selectedMapId === 'kyiv' ? 24 : 0), this.height(cx,cz)+1.5, cz);
       this.sun.target.position.set(cx, 0, cz);
       this.sun.position.set(cx + 95, 165, cz + 80);
       return;
@@ -2356,8 +2393,8 @@ class DefiladeArmorGame {
       this.camera.updateProjectionMatrix();
       const camX = u.x + Math.sin(yaw) * 14.2;
       const camZ = u.z + Math.cos(yaw) * 14.2;
-      this.camera.position.set(camX + sx, 5.4 + sy, camZ);
-      this.camera.lookAt(u.x - Math.sin(yaw) * 20, 2.2, u.z - Math.cos(yaw) * 20);
+      this.camera.position.set(camX + sx, this.height(camX,camZ) + 5.4 + sy, camZ);
+      this.camera.lookAt(u.x - Math.sin(yaw) * 20, this.height(u.x-Math.sin(yaw)*20,u.z-Math.cos(yaw)*20)+2.2, u.z - Math.cos(yaw) * 20);
       this.camTargetX = u.x;
       this.camTargetZ = u.z;
       this.sun.target.position.set(u.x, 0, u.z);
@@ -2394,8 +2431,9 @@ class DefiladeArmorGame {
 
     this.camera.fov = 46;
     this.camera.updateProjectionMatrix();
-    this.camera.position.set(camX + sx, Math.max(8, height + sy), camZ);
-    this.camera.lookAt(this.camTargetX, 1.0, this.camTargetZ);
+    const eyeY = this.height(this.camTargetX,this.camTargetZ) + Math.max(8, height + sy);
+    this.camera.position.set(camX + sx, Math.max(eyeY, this.height(camX,camZ)+3), camZ);
+    this.camera.lookAt(this.camTargetX, this.height(this.camTargetX,this.camTargetZ)+1.0, this.camTargetZ);
 
     this.sun.target.position.set(this.camTargetX, 0, this.camTargetZ);
     this.sun.position.set(this.camTargetX + 100, 190, this.camTargetZ + 85);
@@ -2426,7 +2464,12 @@ class DefiladeArmorGame {
       this.rangeRing.position.set(sel[0].x, 0.22, sel[0].z);
       const isMortarSel = Boolean(sel[0].cfg.isMortar);
       const scaleFactor = isMortarSel ? (sel[0].cfg.indirectRange || 235) / 140 : 1.0;
-      this.rangeRing.scale.setScalar(scaleFactor);
+      this.rangeRing.scale.set(scaleFactor,1,scaleFactor);
+      const vertices = this.rangeRing.geometry.attributes.position;
+      for (let i=0; i<vertices.count; i++) {
+        vertices.setY(i, this.height(sel[0].x + vertices.getX(i)*scaleFactor, sel[0].z + vertices.getZ(i)*scaleFactor));
+      }
+      vertices.needsUpdate = true;
       this.rangeRing.material.color.setHex(isMortarSel ? 0xf59e0b : 0x4ade80);
     } else {
       this.rangeRing.visible = false;
@@ -2466,7 +2509,16 @@ class DefiladeArmorGame {
       } else continue;
 
       if (pts.length < 2) continue;
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const samples = [];
+      for (let i=1; i<pts.length; i++) {
+        const steps = Math.max(1, Math.ceil(pts[i].distanceTo(pts[i-1])/3));
+        for (let j=i===1 ? 0 : 1; j<=steps; j++) {
+          const v = pts[i-1].clone().lerp(pts[i],j/steps);
+          v.y += this.height(v.x,v.z);
+          samples.push(v);
+        }
+      }
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(samples);
       const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 });
       this.orderLinesGroup.add(new THREE.Line(lineGeo, lineMat));
 
@@ -2475,7 +2527,7 @@ class DefiladeArmorGame {
       const dotGeo = new THREE.RingGeometry(0.9, 1.5, 16).rotateX(-Math.PI / 2);
       const dotMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
       const dot = new THREE.Mesh(dotGeo, dotMat);
-      dot.position.set(endPt.x, 0.34, endPt.z);
+      seat(dot, this.height, endPt.x, endPt.z, 0, 0.34);
       this.orderLinesGroup.add(dot);
     }
 
@@ -2484,7 +2536,7 @@ class DefiladeArmorGame {
       const k = this.pickups[i];
       if (!this.tacticalPaused) k.life -= dt;
       k.mesh.rotation.y += dt * 2.2;
-      k.mesh.position.y = 1.45 + Math.sin(performance.now() * 0.004) * 0.3;
+      k.mesh.position.y = this.height(k.x,k.z) + 1.45 + Math.sin(performance.now() * 0.004) * 0.3;
       if (k.life <= 0) {
         this.scene.remove(k.mesh);
         k.mesh.geometry.dispose();
@@ -2497,7 +2549,10 @@ class DefiladeArmorGame {
     for (const u of [...this.allies, ...this.enemies]) {
       const plate = this.unitPlates.get(u.id);
       if (!plate) continue;
-      if (u.dead || this.directUnit === u) {
+      const eye = this.camera.position;
+      const hidden = this.directUnit && u.team === 'enemy' &&
+        !this.world.hasLineOfSight(eye.x, eye.z, u.x, u.z, eye.y - this.height(eye.x,eye.z));
+      if (u.dead || this.directUnit === u || hidden) {
         plate.el.style.display = 'none';
         continue;
       }

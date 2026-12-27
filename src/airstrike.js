@@ -255,16 +255,16 @@ export class AirstrikeSystem {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const rect = new THREE.Mesh(new THREE.PlaneGeometry(20, 58).rotateX(-Math.PI / 2), rectMat);
+    const rect = new THREE.Mesh(new THREE.PlaneGeometry(20, 58, 5, 15).rotateX(-Math.PI / 2), rectMat);
     g.add(rect);
 
     // Crisp dashed border frame & flight direction chevrons
     const borderMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
     for (const sgn of [-1, 1]) {
-      const sideBar = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 58).rotateX(-Math.PI / 2), borderMat);
+      const sideBar = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 58, 1, 15).rotateX(-Math.PI / 2), borderMat);
       sideBar.position.x = sgn * 10;
       g.add(sideBar);
-      const endBar = new THREE.Mesh(new THREE.PlaneGeometry(20, 0.65).rotateX(-Math.PI / 2), borderMat);
+      const endBar = new THREE.Mesh(new THREE.PlaneGeometry(20, 0.65, 5, 1).rotateX(-Math.PI / 2), borderMat);
       endBar.position.z = sgn * 29;
       g.add(endBar);
     }
@@ -281,9 +281,27 @@ export class AirstrikeSystem {
     return g;
   }
 
+  _placeMarker(group, x, z, yaw) {
+    group.position.set(x, 0.36, z);
+    group.rotation.y = yaw;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    for (const part of group.children) {
+      const p = part.geometry.attributes.position;
+      if (part.geometry.type === 'ConeGeometry') {
+        part.position.y = 0.08 + this.height(x+s*part.position.z,z+c*part.position.z);
+        continue;
+      }
+      for (let i=0; i<p.count; i++) {
+        const dx = part.position.x + p.getX(i), dz = part.position.z + p.getZ(i);
+        p.setY(i, this.height(x+c*dx+s*dz,z+c*dz-s*dx));
+      }
+      p.needsUpdate = true;
+      part.geometry.computeBoundingSphere();
+    }
+  }
+
   showPreview(x, z, yaw) {
-    this.previewGroup.position.set(x, 0.36, z);
-    this.previewGroup.rotation.y = yaw;
+    this._placeMarker(this.previewGroup,x,z,yaw);
     this.previewGroup.visible = true;
   }
 
@@ -304,7 +322,7 @@ export class AirstrikeSystem {
 
     const dirX = -Math.sin(yaw);
     const dirZ = -Math.cos(yaw);
-    const altitude = 54;
+    const altitude = 54 + this.height(tx,tz);
     const speed = 104; // m/s fast tactical strike jet!
 
     // Start 240m behind target so player sees & hears the bomber roar in across the skyline
@@ -318,13 +336,10 @@ export class AirstrikeSystem {
 
     // Active ground target corridor beacon (fades after bombs land)
     const marker = this._buildCorridorMarker(0.85);
-    marker.position.set(tx, 0.36, tz);
-    marker.rotation.y = yaw;
+    this._placeMarker(marker,tx,tz,yaw);
     this.scene.add(marker);
 
     // Precompute 6 carpet-bombing release slots evenly spaced along the 56m corridor
-    // Falling time from y=54m with g=-28 m/s² is t = sqrt(2*54/28) ≈ 1.96 s,
-    // so during drop, bomb travels forward by speed * 0.52 * t ≈ 105m -> release ahead of target!
     const bombCount = 6;
     const dropSlots = [];
     for (let i = 0; i < bombCount; i++) {
@@ -372,8 +387,8 @@ export class AirstrikeSystem {
     this.scene.add(mesh);
 
     const gravity = -34.0;
-    // Exact ballistic time from altitude to ground (y=0.2)
-    const tFall = Math.sqrt((2 * (startPos.y - 0.2)) / Math.abs(gravity));
+    const drop = startPos.y - this.height(slot.targetX,slot.targetZ) - 0.25;
+    const tFall = (Math.sqrt(4 - 2*gravity*drop)-2) / -gravity;
     const vx = (slot.targetX - startPos.x) / tFall;
     const vz = (slot.targetZ - startPos.z) / tFall;
     const vel = new THREE.Vector3(vx, -2.0, vz);
@@ -500,8 +515,10 @@ export class AirstrikeSystem {
     // 2. Update falling 500kg aerial bombs
     for (let i = this.bombs.length - 1; i >= 0; i--) {
       const b = this.bombs[i];
-      b.vel.y += b.gravity * dt;
+      const previous = b.pos.clone();
       b.pos.addScaledVector(b.vel, dt);
+      b.pos.y += 0.5*b.gravity*dt*dt;
+      b.vel.y += b.gravity * dt;
       b.mesh.position.copy(b.pos);
       b.mesh.lookAt(b.pos.clone().add(b.vel));
 
@@ -511,8 +528,11 @@ export class AirstrikeSystem {
         this.vfx.spawnTrailPuff(b.pos, false);
       }
 
-      if (b.pos.y <= 0.25) {
-        const impact = new THREE.Vector3(b.pos.x, 0.3, b.pos.z);
+      const floor = this.height(b.pos.x,b.pos.z);
+      if (b.pos.y <= floor + 0.25) {
+        const before = previous.y - this.height(previous.x,previous.z) - 0.25;
+        const impact = previous.lerp(b.pos, before / (before + floor + 0.25 - b.pos.y));
+        impact.y = this.height(impact.x,impact.z) + 0.3;
         this.scene.remove(b.mesh);
         this.bombs.splice(i, 1);
         this.onBombImpact?.(impact);
