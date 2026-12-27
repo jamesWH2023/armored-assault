@@ -519,7 +519,7 @@ class DefiladeArmorGame {
         }
       });
       this.scene.add(mapGltf.scene);
-      this.world = new GameWorld(this.scene, worldData);
+      this.world = new GameWorld(this.scene, worldData, this.isDesktop);
       this.minimap.bakeStatic(worldData);
       bump('加载同安家园 3D 地图');
 
@@ -2092,11 +2092,13 @@ class DefiladeArmorGame {
         this._updateEnemies(dt);
         this._updateProjectiles(dt);
         this.vfx.update(dt);
+        this.world?.update(dt);
       }
       this._updateCamera(dt);
       this._updateTacticalVisuals(dt);
       this._updateHudFrame();
     } else if (this.state === 'garage') {
+      this.world?.update(dt);
       this._updateCamera(dt);
     }
 

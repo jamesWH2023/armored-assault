@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildRealisticVegetation } from './foliage.js';
 
 /**
  * Tong'an Jiayuan 3D World:
@@ -8,9 +9,10 @@ import * as THREE from 'three';
  * - Road waypoints for enemy AI navigation & safe spawning
  */
 export class GameWorld {
-  constructor(scene, worldData) {
+  constructor(scene, worldData, castTreeShadows = true) {
     this.scene = scene;
     this.data = worldData;
+    this.castTreeShadows = castTreeShadows;
     this.obbs = (worldData.obbs || []).map((b) => ({
       ...b,
       cos: Math.cos(b.angle),
@@ -45,70 +47,11 @@ export class GameWorld {
   }
 
   _buildInstancedFoliage() {
-    const ave = this.data.treesAvenue || [];
-    const gar = this.data.treesGarden || [];
-    const hdg = this.data.hedges || [];
-    const allTrees = [
-      ...ave.map((t) => ({ x: t[0], z: t[1], s: t[2] * 1.12, r: t[3], ave: true })),
-      ...gar.map((t) => ({ x: t[0], z: t[1], s: t[2] * 0.92, r: t[3], ave: false })),
-    ];
+    this.foliage = buildRealisticVegetation(this.scene, this.data, this.castTreeShadows);
+  }
 
-    const dummy = new THREE.Object3D();
-
-    if (allTrees.length > 0) {
-      // Single instanced draw call for all tree trunks
-      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 3.2, 6);
-      trunkGeo.translate(0, 1.6, 0);
-      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4f3a });
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, allTrees.length);
-
-      // Single instanced draw call for all tree canopies (with per-instance color variety!)
-      const crownGeo = new THREE.DodecahedronGeometry(2.35, 0);
-      crownGeo.scale(1.0, 1.15, 1.0);
-      crownGeo.translate(0, 4.7, 0);
-      const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-      const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, allTrees.length);
-
-      const paletteAve = [new THREE.Color(0x3a6b40), new THREE.Color(0x477d46), new THREE.Color(0x2f5e39)];
-      const paletteGar = [new THREE.Color(0x528844), new THREE.Color(0x669b48), new THREE.Color(0x43733e)];
-
-      allTrees.forEach((t, i) => {
-        const sc = Math.max(0.65, Math.min(1.55, t.s || 1));
-        dummy.position.set(t.x, 0.12, t.z);
-        dummy.rotation.set(0, t.r || 0, 0);
-        dummy.scale.set(sc, sc, sc);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(i, dummy.matrix);
-        crownInst.setMatrixAt(i, dummy.matrix);
-        const pal = t.ave ? paletteAve : paletteGar;
-        crownInst.setColorAt(i, pal[i % pal.length]);
-      });
-
-      trunkInst.instanceMatrix.needsUpdate = true;
-      crownInst.instanceMatrix.needsUpdate = true;
-      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
-      trunkInst.frustumCulled = false;
-      crownInst.frustumCulled = false;
-      this.scene.add(trunkInst, crownInst);
-    }
-
-    if (hdg.length > 0) {
-      const hedgeGeo = new THREE.BoxGeometry(2.1, 0.85, 0.95);
-      hedgeGeo.translate(0, 0.48, 0);
-      const hedgeMat = new THREE.MeshLambertMaterial({ color: 0x3f7541 });
-      const hedgeInst = new THREE.InstancedMesh(hedgeGeo, hedgeMat, hdg.length);
-      hdg.forEach((h, i) => {
-        const sc = Math.max(0.6, Math.min(1.4, h[2] || 1));
-        dummy.position.set(h[0], 0.1, h[1]);
-        dummy.rotation.set(0, h[3] || 0, 0);
-        dummy.scale.set(sc, sc, sc);
-        dummy.updateMatrix();
-        hedgeInst.setMatrixAt(i, dummy.matrix);
-      });
-      hedgeInst.instanceMatrix.needsUpdate = true;
-      hedgeInst.frustumCulled = false;
-      this.scene.add(hedgeInst);
-    }
+  update(dt) {
+    this.foliage?.update(dt);
   }
 
   resetDestructibles() {
