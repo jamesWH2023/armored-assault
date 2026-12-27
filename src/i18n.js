@@ -9,7 +9,7 @@ const english = {
   "剩余敌军": "Enemies",
   "击毁": "Kills",
   "破拆": "Breaches",
-  "左键点选/框选 · 右键移动/集火 · 右键拖拽指定正面朝向 · WASD 平移 · 滚轮缩放 · 中键/QE 旋转 · Space 战术暂停": "Drag to select · Right-click to move or attack · Right-drag to face · WASD pan · Wheel zoom · Q/E rotate · Space pause",
+  "左键点选/框选 · 右键移动/集火/破拆建筑 · 右键拖拽指定正面朝向 · WASD 平移 · 滚轮缩放 · 中键/QE 旋转 · Space 战术暂停": "Drag to select · Right-click to move, attack or demolish · Right-drag to face · WASD pan · Wheel zoom · Q/E rotate · Space pause",
   "⏸ 暂停": "⏸ Pause",
   "⌖ 聚焦": "⌖ Focus",
   "高画质": "High",
@@ -25,17 +25,23 @@ const english = {
   "指令模式": "Orders",
   "同安家园 · 装甲突击": "Tong’an · Armored Assault",
   "俯视斜角战术指挥视角 · 编队协同 · 正面装甲朝向设伏": "Command your platoon · Angle your armor · Set ambushes",
-  "装甲突击合成排（5 辆协同出击）": "Combined arms platoon · 5 vehicles",
+  "自选编队": "Platoon",
+  "清空": "Clear",
+  "恢复默认": "Reset",
+  "载具详情": "Vehicle details",
+  "编队已满，先减少一辆即可更换车型。": "Platoon full. Remove a vehicle to add another type.",
+  "可重复选择同种载具，总计最多 5 辆。": "Mix vehicle types or repeat one. Up to 5 vehicles.",
+  "请至少选择 1 辆载具": "Select at least one vehicle",
   "武汉 · 同安家园": "Wuhan · Tong’an",
   "城市高层社区 · 后湖大道巷战": "High-rises along Houhu Avenue",
   "基辅郊区 · 伊尔平河谷": "Kyiv · Irpin Valley",
   "双桥渡口 · 松桦林 · 东欧村镇": "Two bridges and wooded villages",
   "波次攻防战": "Wave defense",
-  "指挥 5 车编队含迫击炮曲射支援": "Repel waves with mortar support",
+  "指挥自选编队抵御多波进攻": "Repel successive enemy waves",
   "自由演练与破拆": "Free practice",
-  "自由布阵、拆毁门楼与商铺掩体": "Test maneuvers and demolition",
+  "自由布阵、拆毁建筑、门楼与商铺掩体": "Test maneuvers and demolish buildings or cover",
   "正在加载同安家园 3D 战场...": "Loading battlefield…",
-  "左键框选载具 · 右键行军/集火 · 右键拖拽设伏朝向 · WASD 平移 / 滚轮缩放 / 中键旋转 · Space 战术暂停 · F5 直接接管": "Drag to select · Right-click to move or attack · Right-drag to set facing · WASD pan · Wheel zoom · Middle-drag rotate · Space pause · F5 drive",
+  "左键框选载具 · 右键行军/集火/破拆建筑 · 右键拖拽设伏朝向 · WASD 平移 / 滚轮缩放 / 中键旋转 · Space 战术暂停 · F5 直接接管": "Drag to select · Right-click to move, attack or demolish · Right-drag to set facing · WASD pan · Wheel zoom · Middle-drag rotate · Space pause · F5 drive",
   "指挥暂停": "Paused",
   "继续指挥": "Resume",
   "重新部署": "Restart",
@@ -83,9 +89,8 @@ const english = {
   "已切换至高画质阴影模式": "High-quality shadows enabled",
   "已切换至流畅 60FPS 模式": "Performance mode enabled",
   "点选模式": "Select",
-  "点击地面/敌军直接下达行军与集火指令": "Tap terrain to move or an enemy to focus fire",
+  "点击地面/敌军直接下达行军与集火指令": "Tap terrain to move, an enemy to focus fire, or a building to demolish",
   "点击单位切换选中状态": "Tap a vehicle to select or deselect it",
-  "部署 5 车编队 · 进入战场": "Deploy all 5 vehicles",
   "加载同安家园数据": "Loading Tong’an data",
   "加载基辅郊区数据": "Loading Kyiv data",
   "加载同安家园 3D 地图": "Loading Tong’an map",
@@ -109,7 +114,7 @@ const english = {
   "选中单位已切换：HE 高爆破拆弹": "High-explosive shells selected",
   "选中单位已切换：AP 穿甲弹": "Armor-piercing shells selected",
   "选中载具装甲完好，无需抢修": "Selected vehicles are at full health",
-  "我方 5 车编队满编，无需增援": "All five vehicles are operational",
+  "编队无战损，无需增援": "All vehicles are operational",
   "击破当前敌军波次后将获得 1 次装甲增援额度": "Clear this wave to earn one reinforcement",
   "▶ 恢复": "▶ Resume",
   "已返回 Defilade 战术指挥视角": "Back in command view",
@@ -153,7 +158,11 @@ const english = {
   "桥头木制物资站": "supply post",
   "桥头砖石掩体墙": "bridge wall",
   "伊尔平桥头防御哨卡": "Irpin checkpoint",
-  "主干道混凝土路障": "highway barrier"
+  "主干道混凝土路障": "highway barrier",
+  "住宅楼": "apartment block",
+  "临街商铺楼": "retail block",
+  "郊区民宅": "cottage",
+  "仓储厂房": "warehouse"
 };
 
 const key = 'tongan-armored-language';
@@ -187,8 +196,8 @@ export function initLanguage(refresh) {
     for (const [el, prop, source] of labels) el[prop] = t(source);
     if (document.body.classList.contains('platform-mobile')) {
       const hint = isEnglish
-        ? 'Tap a unit to select it. Tap terrain to move or an enemy to fire. Drag to pan, pinch to zoom and twist to rotate.'
-        : '轻触选中载具，点地面移动、点敌军集火。单指拖动视角，双指缩放或旋转。';
+        ? 'Tap a unit to select it. Tap terrain to move, an enemy to fire, or a building to demolish. Drag to pan, pinch to zoom and twist to rotate.'
+        : '轻触选中载具，点地面移动、点敌军集火、点建筑破拆。单指拖动视角，双指缩放或旋转。';
       document.querySelector('#brief-controls-mini').textContent = hint;
       document.querySelector('#rts-hint-strip').textContent = hint;
       document.querySelector('#btn-tp-resume').textContent = isEnglish ? 'Resume' : '恢复战斗';

@@ -51,7 +51,7 @@ export class Minimap {
     ];
   }
 
-  bakeStatic(worldData) {
+  bakeStatic(worldData, obbs = worldData.obbs) {
     this.bounds = worldData.minimapBounds || { minX: -250, maxX: 390, minZ: -300, maxZ: 340 };
     const ctx = this.staticCanvas.getContext('2d');
     const w = this.staticCanvas.width;
@@ -95,13 +95,21 @@ export class Minimap {
 
     const sx = w / (this.bounds.maxX - this.bounds.minX);
     const sz = h / (this.bounds.maxZ - this.bounds.minZ);
-    for (const b of worldData.obbs || []) {
+    for (const b of obbs || []) {
       const [mx, my] = this.worldToMap(b.cx, b.cz);
       ctx.save();
       ctx.translate(mx, my);
       ctx.rotate(b.angle);
-      ctx.fillStyle = b.kind === 'retail' ? 'rgba(217, 119, 6, 0.62)' : 'rgba(100, 116, 139, 0.58)';
-      ctx.fillRect(-b.hw * sx, -b.hd * sz, b.hw * 2 * sx, b.hd * 2 * sz);
+      if (b.destroyed) {
+        ctx.fillStyle = 'rgba(120, 113, 108, 0.34)';
+        ctx.fillRect(-b.hw * sx, -b.hd * sz, b.hw * 2 * sx, b.hd * 2 * sz);
+        ctx.strokeStyle = 'rgba(214, 211, 209, 0.5)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-b.hw * sx, -b.hd * sz, b.hw * 2 * sx, b.hd * 2 * sz);
+      } else {
+        ctx.fillStyle = b.kind === 'retail' ? 'rgba(217, 119, 6, 0.62)' : 'rgba(100, 116, 139, 0.58)';
+        ctx.fillRect(-b.hw * sx, -b.hd * sz, b.hw * 2 * sx, b.hd * 2 * sz);
+      }
       ctx.restore();
     }
 

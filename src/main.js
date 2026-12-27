@@ -12,6 +12,9 @@ import { Minimap } from './minimap.js';
 import { VfxSystem } from './vfx.js';
 import { AirstrikeSystem } from './airstrike.js';
 
+const MAX_PLATOON = 5;
+const vehicleOrder = ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm'];
+const defaultRoster = () => Object.fromEntries(vehicleOrder.map(id => [id, 1]));
 const shortNames = { mbt: 'MBT', afv6x6: '6×6', afv8x8: '8×8', ifv: 'IFV', spm: 'Mortar' };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wrapAngle = (a) => {
@@ -33,6 +36,7 @@ class DefiladeArmorGame {
     this.mode = 'wave';     // wave | free
     this.selectedMapId = 'tongan'; // tongan | kyiv
     this.previewVehicleId = 'mbt';
+    this.roster = defaultRoster();
     this.highQuality = true;
     this.tacticalPaused = false;
     this.attackMoveArmed = false;
@@ -272,6 +276,14 @@ class DefiladeArmorGame {
       modalGarage: document.getElementById('btn-modal-garage'),
     };
 
+    document.getElementById('roster-clear').addEventListener('click', () => {
+      for (const id of vehicleOrder) this.roster[id] = 0;
+      this._updateRoster();
+    });
+    document.getElementById('roster-reset').addEventListener('click', () => {
+      this.roster = defaultRoster();
+      this._updateRoster();
+    });
     initLanguage(() => this._refreshLanguage());
     this._renderVehicleCards();
 
@@ -527,8 +539,7 @@ class DefiladeArmorGame {
     this._renderVehicleCards();
     this._renderMapLabels(this.selectedMapId);
     this.el.toastLayer.replaceChildren();
-    if (!this.el.startBtn.disabled) this.el.startBtn.textContent = tr('部署 5 车编队 · 进入战场');
-    else if (this.loadFailed) this.el.startBtn.textContent = tr('加载失败，请刷新重试');
+    if (this.loadFailed) this.el.startBtn.textContent = tr('加载失败，请刷新重试');
     this.el.btnQuality.textContent = tr(this.highQuality ? '高画质' : '流畅');
     this.el.cmdTouchT.textContent = tr(this.input.touchCommandMode ? '指令模式' : '点选模式');
     if (this.state !== 'modal') return;
@@ -546,32 +557,70 @@ class DefiladeArmorGame {
     this._updateHudFrame();
   }
 
+  _rosterSize() {
+    return vehicleOrder.reduce((total, id) => total + this.roster[id], 0);
+  }
+
   _renderVehicleCards() {
     this.el.vehGrid.replaceChildren();
-    VEHICLES.forEach((v, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `veh-card${v.id === this.previewVehicleId ? ' active' : ''}`;
-      btn.dataset.vid = v.id;
-      btn.innerHTML = `
-        <span class="veh-card-role">${isEnglish ? 'Unit ' + (idx + 1) : '编队 ' + (idx + 1) + ' 号'} · ${tr(v.role)}</span>
-        <span class="veh-card-name">${tr(v.name)}</span>
-        <span class="veh-card-gun">${tr(v.gunLabel)}</span>
-      `;
-      btn.addEventListener('click', () => {
+    for (const id of vehicleOrder) {
+      const v = getVehicleConfig(id);
+      const row = document.createElement('div');
+      row.className = 'veh-card';
+      row.dataset.vid = id;
+      row.innerHTML = `
+        <button type="button" class="veh-info">
+          <span class="veh-card-name">${tr(v.name)}</span>
+          <span class="veh-card-role">${tr(v.role)}</span>
+        </button>
+        <div class="quantity">
+          <button type="button" data-step="-1" aria-label="${isEnglish ? 'Remove ' : '减少'}${tr(v.name)}">−</button>
+          <output></output>
+          <button type="button" data-step="1" aria-label="${isEnglish ? 'Add ' : '增加'}${tr(v.name)}">+</button>
+        </div>`;
+      row.addEventListener('click', event => {
+        const step = Number(event.target.closest('[data-step]')?.dataset.step);
+        if (step) {
+          if (step > 0 && this._rosterSize() >= MAX_PLATOON) return;
+          if (step < 0 && !this.roster[id]) return;
+          this.roster[id] += step;
+        }
         this.sound.unlock();
-        this.previewVehicleId = v.id;
-        this.el.vehGrid.querySelectorAll('.veh-card').forEach((c) => c.classList.toggle('active', c === btn));
-        this._renderBriefSpecs();
+        this.previewVehicleId = id;
+        this._updateRoster(Boolean(step));
       });
-      this.el.vehGrid.appendChild(btn);
-    });
+      this.el.vehGrid.appendChild(row);
+    }
+    this._updateRoster(false);
+  }
+
+  _updateRoster(rebuild = true) {
+    const n = this._rosterSize();
+    for (const row of this.el.vehGrid.children) {
+      const id = row.dataset.vid;
+      const count = this.roster[id];
+      row.classList.toggle('active', id === this.previewVehicleId);
+      row.classList.toggle('empty', !count);
+      row.querySelector('.veh-info').setAttribute('aria-pressed', String(id === this.previewVehicleId));
+      row.querySelector('output').textContent = count;
+      row.querySelector('[data-step="-1"]').disabled = !count;
+      row.querySelector('[data-step="1"]').disabled = n >= MAX_PLATOON;
+    }
+    document.getElementById('roster-count').textContent = `${n} / ${MAX_PLATOON}`;
+    document.getElementById('roster-clear').disabled = !n;
+    document.getElementById('roster-note').textContent = tr(n === MAX_PLATOON
+      ? '编队已满，先减少一辆即可更换车型。' : '可重复选择同种载具，总计最多 5 辆。');
     this._renderBriefSpecs();
+    if (this.state === 'loading') return;
+    this.el.startBtn.disabled = n < 1 || n > MAX_PLATOON;
+    this.el.startBtn.textContent = n === 0 ? tr('请至少选择 1 辆载具')
+      : isEnglish ? `Deploy ${n} vehicle${n === 1 ? '' : 's'}` : `部署 ${n} 辆载具 · 进入战场`;
+    if (rebuild && this.state === 'garage') this._buildGarageShowcase();
   }
 
   _renderBriefSpecs() {
     const v = getVehicleConfig(this.previewVehicleId);
-    this.el.specTitle.textContent = (isEnglish ? `${tr(v.name)} · 5-vehicle platoon` : `${v.name} · 合成排 5 车协同出击`);
+    this.el.specTitle.textContent = tr(v.gunLabel);
     this.el.specDesc.textContent = tr(v.desc);
     const rows = [
       ['火力', v.stats.firepower],
@@ -608,7 +657,7 @@ class DefiladeArmorGame {
       done++;
       const pct = Math.round((done / totalTasks) * 100);
       this.el.loadBarFill.style.width = `${pct}%`;
-      this.el.startBtn.textContent = pct < 100 ? `${tr(label)} (${pct}%)` : tr('部署 5 车编队 · 进入战场');
+      this.el.startBtn.textContent = `${tr(label)} (${pct}%)`;
     };
 
     const prepMapScene = (sceneObj) => {
@@ -662,8 +711,7 @@ class DefiladeArmorGame {
       ]);
 
       this.state = 'garage';
-      this.el.startBtn.disabled = false;
-      this.el.startBtn.textContent = tr('部署 5 车编队 · 进入战场');
+      this._updateRoster(false);
       this.el.loadBarWrap.classList.add('hidden');
       this._buildGarageShowcase();
     } catch (err) {
@@ -688,8 +736,8 @@ class DefiladeArmorGame {
     this.scene.add(this.activeMapScene);
     entry.height ??= shapeMap(entry.glbScene, entry.worldData);
     this.height = this.vfx.height = this.airstrike.height = entry.height;
-    this.world = new GameWorld(this.scene, entry.worldData, this.isDesktop, this.height);
-    this.minimap.bakeStatic(entry.worldData);
+    this.world = new GameWorld(this.scene, entry.worldData, this.isDesktop, this.height, this.activeMapScene);
+    this.minimap.bakeStatic(entry.worldData, this.world.obbs);
 
     // Update atmospheric sky / fog / sun palette per map!
     const sky = entry.worldData.sky || {
@@ -787,22 +835,21 @@ class DefiladeArmorGame {
     return { root, turretPivot, gunPivot, muzzleTip, gunBaseZ, ring, chevron };
   }
 
+  _formation() {
+    const spots = this.world.data.startFormation?.map(([, x, z, yaw]) => [x, z, yaw]) || [
+      [110, 170, 2.08], [120, 179, 2.08], [118, 160, 2.08],
+      [130, 171, 2.08], [133, 156, 2.08],
+    ];
+    const ids = vehicleOrder.flatMap(id => Array(this.roster[id]).fill(id));
+    return ids.map((id, slot) => [id, ...spots[slot]]);
+  }
+
   _buildGarageShowcase() {
     this._clearGarageShowcase();
-    const spots = this.world?.data?.startFormation
-      ? this.world.data.startFormation.map(([, x, z, yaw]) => [x, z, yaw])
-      : [
-          [110, 170, 2.08],
-          [120, 179, 2.08],
-          [118, 160, 2.08],
-          [130, 171, 2.08],
-          [133, 156, 2.08],
-        ];
-    VEHICLES.forEach((v, i) => {
-      const rig = this._cloneVehicleRig(v.id, 'ally');
-      const sp = spots[i] || spots[0];
-      seat(rig.root, this.height, sp[0], sp[1], sp[2]);
-      if (v.isMortar && rig.gunPivot) {
+    this._formation().forEach(([id, x, z, yaw]) => {
+      const rig = this._cloneVehicleRig(id, 'ally');
+      seat(rig.root, this.height, x, z, yaw);
+      if (getVehicleConfig(id).isMortar && rig.gunPivot) {
         rig.gunPivot.rotation.x = 0.62;
       }
       this.scene.add(rig.root);
@@ -811,7 +858,14 @@ class DefiladeArmorGame {
   }
 
   _clearGarageShowcase() {
-    for (const r of this.garageShowcase) this.scene.remove(r.root);
+    for (const r of this.garageShowcase) {
+      this.scene.remove(r.root);
+      // The vehicle meshes share template assets. Only the indicators belong to this rig.
+      for (const mesh of [r.ring, r.chevron]) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+    }
     this.garageShowcase = [];
   }
 
@@ -930,19 +984,13 @@ class DefiladeArmorGame {
   }
 
   _startMatch() {
+    if (this.state === 'loading' || !this._rosterSize() || this._rosterSize() > MAX_PLATOON) return;
     this._clearEntities();
     this.world.resetDestructibles();
+    this.minimap.bakeStatic(this.world.data, this.world.obbs);
     this.input.reset();
 
-    // Deploy all 5 combined-arms armored vehicles (map-specific start formation)
-    const startFormation = this.world?.data?.startFormation || [
-      ['mbt', 110, 170, 2.08],
-      ['ifv', 120, 179, 2.08],
-      ['afv6x6', 118, 160, 2.08],
-      ['afv8x8', 130, 171, 2.08],
-      ['spm', 133, 156, 2.08],
-    ];
-    this.allies = startFormation.map(([vid, x, z, yaw], slot) => this._spawnAllyUnit(vid, slot, x, z, yaw));
+    this.allies = this._formation().map(([id, x, z, yaw], slot) => this._spawnAllyUnit(id, slot, x, z, yaw));
 
     // Position Defilade oblique RTS camera overlooking the platoon & battlefield
     const camInit = this.world?.data?.cameraStart || { x: 102, z: 178, yaw: 0.56, zoom: 82 };
@@ -989,7 +1037,7 @@ class DefiladeArmorGame {
     } else {
       this.el.hudWave.textContent = tr('自由');
       const mapTitle = this.selectedMapId === 'kyiv' ? '基辅郊区 · 伊尔平河谷' : '同安家园';
-      this._toast(isEnglish ? `${tr(mapTitle)} · Free practice · Select a vehicle to begin. Unit 5 provides mortar support.` : `${mapTitle} 自由演练：左键框选编队，右键行军/集火，按 5 指挥迫击炮曲射！`);
+      this._toast(isEnglish ? `${tr(mapTitle)} · Free practice · Select a vehicle to begin.` : `${mapTitle} 自由演练 · 选择载具后下达行军或集火指令`);
       const freeSpawns = this.world?.data?.freeSpawns || [
         ['afv6x6', 18, 224, -1.05],
         ['afv8x8', -48, 264, -1.05],
@@ -1003,6 +1051,7 @@ class DefiladeArmorGame {
 
   _buildPlatoonCards() {
     this.el.platoonCards.innerHTML = '';
+    this.el.platoonCards.style.setProperty('--slots', this.allies.length);
     this.allies.forEach((u, idx) => {
       const card = document.createElement('button');
       card.type = 'button';
@@ -1156,6 +1205,20 @@ class DefiladeArmorGame {
     return best;
   }
 
+  _screenRay(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return this.raycaster.ray;
+  }
+
+  _pickBuildingAtScreen(clientX, clientY) {
+    return this.world.pickBuilding(this._screenRay(clientX, clientY));
+  }
+
   _spawnOrderPing(x, z, color) {
     const geo = new THREE.RingGeometry(1.2, 2.2, 24).rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
@@ -1219,8 +1282,8 @@ class DefiladeArmorGame {
       return;
     }
 
-    // 2. Check destructible breach click (SE Gate / Barricade / Retail Bay)
-    const dest = this._pickDestructibleAtScreen(clientX, clientY);
+    // 2. Check destructible breach click (cover props, then map buildings)
+    const dest = this._pickDestructibleAtScreen(clientX, clientY) || this._pickBuildingAtScreen(clientX, clientY);
     if (dest) {
       for (const u of sel) {
         u.ammoType = 'HE';
@@ -1365,7 +1428,14 @@ class DefiladeArmorGame {
       if (d.destroyed) continue;
       const dist = Math.hypot(d.x - pos.x, d.z - pos.z);
       if (dist < blastRadius + d.radius) {
-        this._damageDestructible(d, 999, pos, false);
+        this._damageDestructible(d, 999, pos, false, true);
+      }
+    }
+    for (const b of this.world.obbs) {
+      if (b.destroyed || b.collapsing) continue;
+      const dist = Math.hypot(b.x - pos.x, b.z - pos.z);
+      if (dist < blastRadius + b.radius) {
+        this._damageDestructible(b, 9999, pos, false, true);
       }
     }
     // Obliterate hostile vehicles within 22m (friendly units are safe for clean danger-close CAS!)
@@ -1415,7 +1485,7 @@ class DefiladeArmorGame {
   _callReinforcement() {
     const deadSlot = this.allies.find((u) => u.dead);
     if (!deadSlot) {
-      this._toast('我方 5 车编队满编，无需增援');
+      this._toast('编队无战损，无需增援');
       return;
     }
     if (this.mode === 'wave' && this.reinforceCharges <= 0) {
@@ -1687,22 +1757,52 @@ class DefiladeArmorGame {
     this.sound.play(cfg.soundKey, { volume: shooter.team === 'ally' ? 0.95 : 0.78, rate: isMortarArc ? 0.84 : 1.0, distance: distToCam * 0.75 });
   }
 
-  _damageDestructible(d, amount, impactPos, byRam = false) {
-    if (d.destroyed) return;
+  _damageDestructible(d, amount, impactPos, byRam = false, silent = false) {
+    if (d.destroyed || d.collapsing) return;
     d.hp -= amount;
+    const pos = impactPos || new THREE.Vector3(d.x, this.height(d.x, d.z) + 1.4, d.z);
+    if (d.isBuilding) {
+      this.world.applyBuildingHit(d, pos, amount);
+      const dist = Math.hypot(d.x - this.camTargetX, d.z - this.camTargetZ);
+      if (d.hp <= 0) {
+        d.collapseSilent = silent;
+        this.world.beginBuildingCollapse(d);
+        this.vfx.spawnExplosion(pos, 1.55, 'building');
+        this.vfx.spawnDebrisBurst(pos, Math.min(12, d.debrisCount), d.color, byRam ? 10 : 12, [0.28, 0.82]);
+        this.sound.play(d.sound || 'building_hit_collapse', { volume: 1.0, distance: dist * 0.75 });
+        this.cameraShake = Math.max(this.cameraShake, dist < 90 ? 0.48 : 0.15);
+      } else {
+        this.vfx.spawnDebrisBurst(pos, 7, d.color, 9, [0.22, 0.68]);
+        this.sound.play(d.sound || 'building_hit_collapse', { volume: 0.62, distance: dist * 0.75 });
+        this.cameraShake = Math.max(this.cameraShake, dist < 90 ? 0.18 : 0.08);
+      }
+      return;
+    }
     if (d.hp <= 0) {
       d.destroyed = true;
-      d.mesh.visible = false;
+      if (d.mesh) d.mesh.visible = false;
       this.destructCount++;
-      const pos = impactPos || new THREE.Vector3(d.x, this.height(d.x,d.z)+1.4, d.z);
       this.vfx.spawnExplosion(pos, 1.2, 'building');
       this.vfx.spawnDebrisBurst(pos, d.debrisCount, d.color, byRam ? 12 : 16, [0.35, 1.05]);
       const dist = Math.hypot(d.x - this.camTargetX, d.z - this.camTargetZ);
       this.sound.play(d.sound || 'building_hit_collapse', { volume: 1.0, distance: dist * 0.75 });
       this.cameraShake = Math.max(this.cameraShake, dist < 90 ? 0.4 : 0.15);
-      if (byRam) this._toast(isEnglish ? `Destroyed the ${tr(d.name)}` : `已破拆：${d.name}`);
+      if (!silent && byRam) {
+        this._toast(isEnglish ? `Destroyed the ${tr(d.name)}` : `已摧毁：${d.name}`);
+      }
     } else if (impactPos) {
       this.vfx.spawnDebrisBurst(impactPos, 4, d.color, 7, [0.22, 0.55]);
+    }
+  }
+
+  _onBuildingsCollapsed(list) {
+    if (!list?.length) return;
+    this.minimap.bakeStatic(this.world.data, this.world.obbs);
+    for (const b of list) {
+      this.destructCount++;
+      if (!b.collapseSilent) {
+        this._toast(isEnglish ? `Destroyed the ${tr(b.name)}` : `已摧毁：${b.name}`);
+      }
     }
   }
 
@@ -1833,6 +1933,8 @@ class DefiladeArmorGame {
 
   _returnToGarage() {
     this._clearEntities();
+    this.world?.resetDestructibles();
+    if (this.world) this.minimap.bakeStatic(this.world.data, this.world.obbs);
     this.sound.stopAmbience();
     this.state = 'garage';
     this.directUnit = null;
@@ -2040,10 +2142,10 @@ class DefiladeArmorGame {
             u.statusText = cfg.isMortar ? '曲射待命' : '待命设伏';
           }
         } else if (u.order?.type === 'breach') {
-          if (u.order.target && !u.order.target.destroyed) {
+          if (u.order.target && !u.order.target.destroyed && !u.order.target.collapsing) {
             breachTarget = u.order.target;
             const d = Math.hypot(breachTarget.x - u.x, breachTarget.z - u.z);
-            const hasLOS = d < 72 && this.world.hasLineOfSight(u.x, u.z, breachTarget.x, breachTarget.z);
+            const hasLOS = d < 72 && this.world.hasLineOfSight(u.x, u.z, breachTarget.x, breachTarget.z, 2.1, breachTarget.isBuilding ? breachTarget : null);
             if (!hasLOS || d > 68) {
               this._followPath(u, breachTarget.x, breachTarget.z, null, dt, 0.92, u.order, false);
             } else {
@@ -2083,7 +2185,7 @@ class DefiladeArmorGame {
         const fireGoal = combatTarget
           ? new THREE.Vector3(combatTarget.x, 1.5, combatTarget.z)
           : breachTarget
-            ? new THREE.Vector3(breachTarget.x, 1.8, breachTarget.z)
+            ? new THREE.Vector3(breachTarget.x, breachTarget.isBuilding ? Math.min(7.5, (breachTarget.h || 8) * 0.32) : 1.8, breachTarget.z)
             : null;
 
         if (fireGoal) {
@@ -2333,10 +2435,15 @@ class DefiladeArmorGame {
         if (hit) break;
 
         // Mortar arcs cleanly clear residential rooftops on ascent!
-        if ((!pr.isMortarArc || pr.vel.y < -4) && this.world.hitsBuilding(sp.x, sp.y, sp.z, 0.15)) {
-          this._explodeProjectile(pr, sp, 'building');
-          hit = true;
-          break;
+        if (!pr.isMortarArc || pr.vel.y < -4) {
+          const building = this.world.hitsBuilding(sp.x, sp.y, sp.z, 0.15);
+          if (building) {
+            const dmg = pr.ammoType === 'HE' ? pr.damage * 1.35 : pr.damage * 0.34;
+            this._damageDestructible(building, dmg, sp, false);
+            this._explodeProjectile(pr, sp, 'building');
+            hit = true;
+            break;
+          }
         }
 
         const targets = pr.team === 'ally' ? this.enemies : this.allies;
@@ -2363,6 +2470,13 @@ class DefiladeArmorGame {
       const dist = Math.hypot(d.x - pos.x, d.z - pos.z);
       if (dist < pr.splashRadius + d.radius) {
         this._damageDestructible(d, pr.damage * (1 - dist / (pr.splashRadius + d.radius + 2)), pos, false);
+      }
+    }
+    for (const b of this.world.obbs) {
+      if (b.destroyed || b.collapsing) continue;
+      const dist = Math.hypot(b.x - pos.x, b.z - pos.z);
+      if (dist < pr.splashRadius + Math.min(8, b.radius * 0.35)) {
+        this._damageDestructible(b, pr.damage * 0.72 * (1 - dist / (pr.splashRadius + 8)), pos, false, true);
       }
     }
     const targets = pr.team === 'ally' ? this.enemies : this.allies;
@@ -2529,7 +2643,7 @@ class DefiladeArmorGame {
           }
         }
         pts.push(new THREE.Vector3(u.order.target.x, 0.48, u.order.target.z));
-      } else if (u.order.type === 'breach' && u.order.target && !u.order.target.destroyed) {
+      } else if (u.order.type === 'breach' && u.order.target && !u.order.target.destroyed && !u.order.target.collapsing) {
         color = 0xf59e0b;
         if (u.order.path && u.order.path.length > 0) {
           for (let k = u.order.pathIdx || 0; k < u.order.path.length; k++) {
@@ -2682,13 +2796,13 @@ class DefiladeArmorGame {
         this._updateProjectiles(dt);
         this.airstrike?.update(dt);
         this.vfx.update(dt);
-        this.world?.update(dt);
+        this._onBuildingsCollapsed(this.world?.update(dt));
       }
       this._updateCamera(dt);
       this._updateTacticalVisuals(dt);
       this._updateHudFrame();
     } else if (this.state === 'garage') {
-      this.world?.update(dt);
+      this._onBuildingsCollapsed(this.world?.update(dt));
       this._updateCamera(dt);
     }
 

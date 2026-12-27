@@ -454,7 +454,7 @@ html, body {
 
 .platoon-cards {
   display: grid;
-  grid-template-columns: repeat(5, minmax(98px, 1fr));
+  grid-template-columns: repeat(var(--slots, 5), minmax(98px, 1fr));
   gap: 6px;
 }
 
@@ -682,41 +682,68 @@ body.platform-mobile .mobile-only {
   align-items: stretch;
 }
 
-.veh-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-}
-
-.veh-grid .veh-card:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
-.veh-card {
+.roster {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1.5px solid rgba(148, 163, 184, 0.28);
-  background: rgba(15, 23, 42, 0.74);
-  color: #f1f5f9;
-  text-align: left;
+  gap: 8px;
+  padding: 12px 14px;
+  background: rgba(12, 19, 30, .88);
+  border: 1px solid rgba(148,163,184,.3);
+  border-radius: 16px;
+  min-width: 0;
+}
+.roster-head, .quantity, .veh-card { display: flex; align-items: center; }
+.roster-head { gap: 8px; font-size: 14px; }
+.roster-head output {
+  margin-right: auto;
+  background: #143b32;
+  color: #86efac;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font: 700 13px/1.2 monospace;
+}
+.roster button {
+  color: inherit;
+  border: 1px solid #405168;
+  background: #1a273a;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 6px 10px;
   cursor: pointer;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
-
-.veh-card.active {
-  border-color: #4ade80;
-  background: rgba(34, 197, 94, 0.16);
-  box-shadow: 0 0 18px rgba(34, 197, 94, 0.24);
+.roster-head button { font-size: 11px; }
+.roster button:disabled { opacity: .37; cursor: default; }
+.roster button:not(:disabled):hover { border-color: #86efac; }
+.roster-note { color: #cbd5e1; font-size: 11px; line-height: 1.4; }
+.veh-grid { display: grid; flex: 1; gap: 6px; grid-template-rows: repeat(5, 1fr); }
+.veh-card {
+  gap: 6px;
+  padding-right: 10px;
+  border: 1px solid #3c4c62;
+  border-radius: 11px;
+  background: #182639;
 }
-
-.veh-card-role { font-size: 10px; font-weight: 800; color: #fbbf24; letter-spacing: 0.06em; }
-.veh-card-name { font-size: 14px; font-weight: 800; }
-.veh-card-gun { font-size: 11px; color: #94a3b8; }
+.veh-card.active { background: #13352f; border-color: #4ade80; }
+.veh-card.empty:not(.active) { background: #111a28; }
+.veh-card.empty .veh-info { opacity: .72; }
+.roster .veh-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 8px 12px;
+}
+.veh-card-role { font-size: 11px; color: #b0bed0; }
+.veh-card.active .veh-card-role { color: #fcd34d; }
+.veh-card-name { font-size: 14px; color: #f8fafc; }
+.quantity button { padding: 0; width: 34px; height: 34px; font-size: 19px; line-height: 1; }
+.quantity [data-step="1"]:enabled { color: #86efac; border-color: #328558; background: #123d32; }
+.quantity output { min-width: 34px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
 
 .garage-panel {
   display: flex;
@@ -839,7 +866,7 @@ body.platform-mobile .mobile-only {
   .minimap-wrap { width: 102px; height: 102px; }
   .rts-hint-strip { display: none; }
   .platoon-dock { padding: 6px 7px; max-width: 64vw; }
-  .platoon-cards { grid-template-columns: repeat(5, minmax(56px, 1fr)); gap: 4px; }
+  .platoon-cards { grid-template-columns: repeat(var(--slots, 5), minmax(56px, 1fr)); gap: 4px; }
   .unit-card { padding: 5px 6px; gap: 2px; }
   .uc-name { font-size: 10px; }
   .uc-status { font-size: 9px; }
@@ -855,7 +882,12 @@ body.platform-mobile .mobile-only {
   .garage-title { font-size: 19px; }
   .garage-panel { padding: 9px 12px; gap: 6px; }
   .spec-desc { display: none; }
-  .veh-card { padding: 7px 10px; }
+  .roster { gap: 4px; padding: 8px 10px; }
+  .veh-grid { gap: 4px; }
+  .roster .veh-info { padding: 4px 8px; gap: 1px; }
+  .veh-card-name { font-size: 12px; }
+  .veh-card-role { font-size: 10px; }
+  .quantity button { width: 30px; height: 30px; }
 }
 
 @media (max-width: 680px) and (orientation: portrait) {
@@ -914,7 +946,13 @@ html:lang(en) .rts-hint-strip { white-space: normal; text-align: center; line-he
   html:lang(en) .garage-title { font-size: 17px; }
   html:lang(en) .platoon-header { flex-wrap: wrap; }
   html:lang(en) .veh-card-name { font-size: 12px; }
-  html:lang(en) .veh-card { padding: 8px; }
+  .roster { padding: 9px; gap: 6px; }
+  .roster-head { gap: 5px; }
+  .roster-head button { padding: 7px; }
+  .veh-card { padding-right: 6px; }
+  .roster .veh-info { padding: 7px; }
+  .veh-card-role { font-size: 10px; }
+  .quantity output { min-width: 26px; }
 }
 
 #garage-overlay, .modal-card { touch-action: pan-y; }
@@ -940,7 +978,7 @@ html:lang(en) .rts-hint-strip { white-space: normal; text-align: center; line-he
 }
 @media (max-width: 375px) {
   .hud-status-pill { gap: 3px; padding: 5px; }
-  .platoon-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .platoon-cards { grid-template-columns: repeat(var(--slots, 5), minmax(0, 1fr)); }
   .unit-card { padding: 4px 3px; }
   .uc-status { overflow-wrap: anywhere; }
   .hud-actions { gap: 2px; }

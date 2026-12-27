@@ -2,19 +2,27 @@
 
 [Play in your browser](https://jameswh2023.github.io/tongan-armored-mobile/) · [Controls](#controls) · [Run locally](#run-locally)
 
-Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. Command five armored vehicles from above, then press **F5** to take the wheel of any selected vehicle. Switch back to the overhead view to coordinate the rest of the platoon.
+Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. Command up to five armored vehicles from above, then press **F5** to take the wheel of any selected vehicle. Switch back to the overhead view to coordinate the rest of the platoon.
 
 **Language** — Choose **English** in the briefing room or open the **☰** menu during a match. You can switch between English and Simplified Chinese without restarting. The game remembers your choice when browser storage is available.
 
+## Build your platoon
+
+Use **−** and **+** to choose between one and five vehicles in total. You can take several of the same type. Start with **Clear** to build from scratch or **Reset** to restore one of each. Select a vehicle name to inspect its stats.
+
+The unit cards show your actual number keys after deployment. Restarting keeps your lineup. Reinforcements replace a lost vehicle of the same type.
+
 ## Your first match
 
-Start with **Free practice** to try the controls and test how the vehicles handle. Select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
+Start with **Free practice** to try the controls and test how the vehicles handle. With the default lineup, select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
 
 In **Wave defense**, fight successive groups of enemy vehicles. Press **Space** to pause the action while you inspect the terrain and issue orders. Clearing a wave restores some health to surviving vehicles and earns a reinforcement.
 
+Buildings can be destroyed. Right-click a building to order high-explosive fire, or hit it with mortar shells and airstrikes. Armor-piercing rounds chip structures more slowly. Once a building collapses, vehicles can drive through the rubble and direct fire can pass the former footprint. Restarting the match restores every building.
+
 ## The platoon
 
-| Key | Vehicle | Role |
+| Default key | Vehicle | Role |
 | --- | --- | --- |
 | 1 | Main battle tank | Heavy frontal armor and a 120 mm gun for direct fire |
 | 2 | Tracked infantry fighting vehicle | Close support and tight turns |
@@ -32,7 +40,7 @@ Terrain affects both movement and visibility. Vehicles slow down on climbs, gain
 | --- | --- |
 | Click or drag a selection box | Select one or more vehicles |
 | **1–5** / **Ctrl+A** | Select a vehicle / select the platoon |
-| Right-click terrain, an enemy or destructible cover | Move, focus fire or demolish cover |
+| Right-click terrain, an enemy, a building or destructible cover | Move, focus fire or demolish |
 | Right-drag | Set the final facing direction |
 | **WASD** or arrow keys / mouse wheel | Pan / zoom |
 | Middle-drag or **Alt** + left-drag / **Q** and **E** | Orbit and tilt / rotate |
@@ -47,7 +55,7 @@ In direct control, drive with **WASD**, aim with the mouse and left-click to fir
 
 ### Touch
 
-Tap a vehicle or its card to select it. In **Orders** mode, tap the ground to move or an enemy to focus fire. Drag with one finger to pan, pinch to zoom and twist with two fingers to rotate the view.
+Tap a vehicle or its card to select it. In **Orders** mode, tap the ground to move, an enemy to focus fire, or a building to demolish it. Drag with one finger to pan, pinch to zoom and twist with two fingers to rotate the view.
 
 ## Run locally
 
