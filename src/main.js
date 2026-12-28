@@ -713,8 +713,8 @@ class DefiladeArmorGame {
             map: this.vfx.glowTex, color: 0x41ffed, transparent: true,
             blending: THREE.AdditiveBlending, depthWrite: false,
           }));
-          beacon.position.set(0, 0.05, -0.95);
-          beacon.scale.set(1.65, 1.65, 1);
+          beacon.position.set(0, 0.1, -0.92);
+          beacon.scale.set(0.95, 0.95, 1);
           this.firefly.add(beacon);
           bump('加载蜂群无人机');
         }),

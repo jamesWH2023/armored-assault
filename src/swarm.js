@@ -24,6 +24,7 @@ export function launchFirefly(template, unit, start, fallback, index) {
   const roster = unit.swarmRoster;
   const target = swarmTarget(roster, index);
   return {
+    propeller: mesh.getObjectByName('Propeller'),
     mesh, target, roster, index, start, end: fallback.clone(), elapsed: 0, age: 0,
     duration: 3.2 + (index % 3) * 0.21,
     drift: (index % 2 ? 1 : -1) * (7 + index * 1.6),
@@ -52,6 +53,7 @@ export function animateFirefly(f, dt, height) {
   }
   f.elapsed += dt;
   f.age += dt;
+  if (f.propeller) f.propeller.rotation.z = f.index + f.age * 38;
   const t = Math.min(1, f.elapsed / f.duration);
   const arc = Math.sin(Math.PI * t);
   const { position } = f.mesh;

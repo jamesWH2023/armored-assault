@@ -3,11 +3,11 @@ Visual reference: https://www.ithome.com/0/810/819.htm
 blender -b --factory-startup --python-exit-code 1 -P scripts/build_swarm.py
 """
 import sys
-from math import pi
 from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from firefly import build_firefly
 from vehicle_mesh import (pivot, prism, box, axle, bake, running_gear,
                           dark, rubber, steel, sand, amber, red, black)
 
@@ -137,16 +137,8 @@ for i in range(8):
 bake('Hive',pod,.009)
 export('swarm')
 
-# A separate, reusable stylized flying wing. Local +Z in glTF points at the goal.
+# Reusable fixed-wing drone with independent propeller.
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
-prism(0,0,0,.282,[(-1,0),(-.59,-.165),(.78,-.12),(.875,.08),(-.38,.175)],'d8ded6')
-for s in (-1,1):
-    box(s*.692,.031,0,1.474,.51,.088,'b7c9c6',(0,0,s*.47))
-    box(s*1.151,.263,.008,.172,.527,.094,amber,(0,0,s*.47))
-    box(s*1.327,.344,.083,.074,.384,.275,pine)
-    box(s*.343,.71,0,.604,.259,.068,pine,(0,0,s*.26))
-box(0,-.299,.163,.201,.42,.085,window)
-box(0,.879,.019,.217,.091,.125,cyan)
-bake('Firefly',bevel=.016)
+build_firefly()
 export('firefly')

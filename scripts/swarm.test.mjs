@@ -24,7 +24,24 @@ test('the carrier and UAV assets load with eight animated release points', () =>
   const pod = model.nodes.find(n => n.name === 'GunPivot');
   const tips = pod.children.map(i => model.nodes[i]).filter(n => n.name.startsWith('MuzzleTip'));
   assert.equal(new Set(tips.map(n => n.translation.join(','))).size, cfg.burstCount);
-  assert.ok(asset('assets/vehicles/firefly.glb').meshes.length);
+  const drone = asset('assets/vehicles/firefly.glb');
+  const prop = drone.nodes.find(n => n.name === 'Propeller');
+  assert.ok(prop.translation[2] < 0);
+  assert.ok(drone.meshes[prop.mesh]);
+});
+
+test('each drone animates its own propeller independently of the template', () => {
+  const template = new Group();
+  const prop = new Group();
+  prop.name = 'Propeller';
+  template.add(prop);
+  const flight = index => launchFirefly(template, { ...unit, swarmRoster: [] },
+    new Vector3(), new Vector3(10, 1, 5), index);
+  const a = flight(0), b = flight(1);
+  animateFirefly(a, 0.02, terrain);
+  assert.ok(Math.abs(a.propeller.rotation.z) > 0);
+  assert.equal(Math.abs(b.propeller.rotation.z), 0);
+  assert.equal(prop.rotation.z, 0);
 });
 
 test('start with the selected game piece and spread eight animations across three enemies', () => {

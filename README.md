@@ -36,11 +36,13 @@ The unit cards show your actual number keys after deployment. Restarting keeps y
 
 Open the game with `?vehicle=swarm` for solo practice, or swap any vehicle for **Swarm II**. The carrier can launch automatically. Right-click an enemy to choose the first target, or take direct control with **F5** and press **Space**. The unit card counts active drones and distinct targets. Drones follow their assigned game pieces, explode once on contact, and switch to another surviving member of the original group if their target disappears.
 
-The original truck and flying wing are stylized game models. The cab, spare tire, camouflage and square pod faces reference [Airshow China 2024 photos](https://www.ithome.com/0/810/819.htm). Rebuild both with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_swarm.py`.
+The original truck and fixed-wing drone are stylized game models. The dark fuselage and orange wing tips reference [public swarm footage](https://www.ithome.com/0/932/471.htm). The cab, spare tire, camouflage and square pod faces reference [Airshow China 2024 photos](https://www.ithome.com/0/810/819.htm). Rebuild both with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_swarm.py`.
 
-| Carrier and flying wings | Swarm deployed in free practice |
+| Carrier and drones | Swarm deployed in free practice |
 | --- | --- |
-| ![Swarm II carrier and flying wings](screenshots/swarm.png) | ![Eight drones pursuing three targets](screenshots/swarm-game.png) |
+| ![Swarm II carrier and drones](screenshots/swarm.png) | ![Eight drones pursuing three targets](screenshots/swarm-game.png) |
+
+![Firefly with orange wing tips, V-tail and rear propeller](screenshots/firefly.png)
 
 ## Your first match
 
