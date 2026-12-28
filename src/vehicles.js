@@ -202,6 +202,25 @@ export const VEHICLES = [
     radius: 3.48,
     stats: { firepower: 94, armor: 35, mobility: 78, reload: 21 },
   },
+  {
+    id: 'repair',
+    name: '装甲抢修车 ARV',
+    role: '履带保障 · 自动维修',
+    gunLabel: '装甲抢修车 / 随队维修',
+    desc: '停车后自动维修 18 米内受损最重的友车，每秒恢复 60 点装甲。右键友车可跟随保障，按 G 前往抢修。空闲时半速自修，无法复活已击毁载具。',
+    glb: './assets/vehicles/repair.glb',
+    repairRange: 18,
+    repairRate: 60,
+    maxHp: 1360,
+    maxSpeed: 16.5,
+    reverseSpeed: 8.5,
+    accel: 11,
+    turnRate: 1.55,
+    armorFactor: 0.8,
+    mass: 49,
+    radius: 3.4,
+    stats: { armor: 83, mobility: 69 },
+  },
 ];
 
 export function getVehicleConfig(id) {

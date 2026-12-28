@@ -986,3 +986,15 @@ html:lang(en) .rts-hint-strip { white-space: normal; text-align: center; line-he
   .uc-status { overflow-wrap: anywhere; }
   .hud-actions { gap: 2px; }
 }
+
+.unit-plate.ally.servicing {
+  border-color: #54ffd4;
+  box-shadow: 0 0 13px #30f9c474;
+}
+.servicing .unit-plate-hp-fill { background: #49ffbe; }
+.servicing .unit-plate-name::before { content: "＋ "; color: #49ffbe; }
+@media (orientation: landscape) and (max-height: 450px) {
+  .roster .veh-info { padding: 3px 8px; }
+  .veh-card-role { display: none; }
+  .veh-grid { grid-auto-rows: minmax(32px, 1fr); }
+}

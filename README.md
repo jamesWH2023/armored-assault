@@ -44,6 +44,20 @@ The original truck and fixed-wing drone are stylized game models. The dark fusel
 
 ![Firefly with orange wing tips, V-tail and rear propeller](screenshots/firefly.png)
 
+### Armored recovery vehicle (ARV)
+
+Open `?vehicle=repair` and deploy to practice with a damaged tank and an ARV. In a regular match, swap any vehicle for the ARV in the briefing room.
+
+Park within 18 m of a damaged friendly vehicle with a clear line of sight. The crew chooses the ally with the lowest percentage of armor remaining and restores 60 HP per second until the job is complete. A dashed green line shows the current repair. All eight vehicle types qualify, including other ARVs. Crews work on separate vehicles and can repair themselves at 30 HP per second when idle. Destroyed vehicles still require reinforcements.
+
+Select the ARV and right-click a friendly vehicle to follow it and prioritize its repairs. On touchscreens, tap the ally in **Orders** mode. With only ARVs selected, press **G** to send them to the most damaged ally. **H** cancels the escort and leaves automatic repairs active. The unarmed ARV can also be driven with **F5**.
+
+The tracked chassis, front blade and swiveling crane draw on [Rheinmetall’s Bergepanzer 3 Büffel](https://www.rheinmetall.com/en/media/stories/2022/30-years-bergepanzer-3-bueffel). Rebuild the original game model with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_repair.py`.
+
+| ARV with raised crane | Repairing a tank in free practice |
+| --- | --- |
+| ![ARV model](screenshots/repair.png) | ![ARV servicing a tank](screenshots/repair-game.png) |
+
 ## Your first match
 
 Start with **Free practice** to try the controls and test how the vehicles handle. With the default lineup, select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
@@ -63,6 +77,7 @@ Buildings can be destroyed. Right-click a building to order high-explosive fire,
 | 5 | 120 mm self-propelled mortar | Indirect fire over ridges and buildings |
 | Optional | Swarm II drone carrier | Eight single-use drones spread across moving vehicles |
 | Optional | M142 HIMARS | Six HE rockets per salvo, light armor and a long reload |
+| Optional | Armored recovery vehicle | Follows and repairs friendly vehicles |
 
 Append `?vehicle=himars` to the game URL for a solo free-practice lineup. To add HIMARS to the default platoon, remove one vehicle with **−** and press **+** on the M142 row. It uses HE rockets only, including in mixed selections. Rebuild the original model with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_himars.py` (Blender 5.1).
 
@@ -83,7 +98,7 @@ Terrain affects both movement and visibility. Vehicles slow down on climbs, gain
 | **C** or double-click a unit card | Focus the camera |
 | **Space** | Toggle tactical pause in command view |
 | **X** / **H** | Advance and engage / hold position |
-| **G** / **R** | Switch between AP and HE shells / repair |
+| **G** / **R** | Switch ammunition or dispatch selected ARVs / emergency repair |
 | **B**, then click or drag | Set the target and direction of an airstrike |
 | **F5** | Switch between command view and direct driving |
 

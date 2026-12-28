@@ -1,5 +1,6 @@
 import { initLanguage, isEnglish, t as tr } from './i18n.js';
 import './styles.css';
+import { attachCrane, canReach, servicePlatoon, updateCrane, releaseCrane } from './repair.js';
 import { swarmRoster, launchFirefly, animateFirefly } from './swarm.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -14,9 +15,9 @@ import { VfxSystem } from './vfx.js';
 import { AirstrikeSystem } from './airstrike.js';
 
 const MAX_PLATOON = 5;
-const vehicleOrder = ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm', 'himars', 'swarm'];
+const vehicleOrder = ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm', 'himars', 'swarm', 'repair'];
 const defaultRoster = () => Object.fromEntries(vehicleOrder.map((id, i) => [id, Number(i < MAX_PLATOON)]));
-const shortNames = { mbt: 'MBT', afv6x6: '6×6', afv8x8: '8×8', ifv: 'IFV', spm: 'Mortar', himars: 'HIMARS', swarm: 'SWARM' };
+const shortNames = { mbt: 'MBT', afv6x6: '6×6', afv8x8: '8×8', ifv: 'IFV', spm: 'Mortar', himars: 'HIMARS', swarm: 'SWARM', repair: 'ARV' };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wrapAngle = (a) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -42,6 +43,8 @@ class DefiladeArmorGame {
     this.roster = demo
       ? Object.fromEntries(vehicleOrder.map(id => [id, Number(id === demoVehicle)]))
       : defaultRoster();
+    this.repairDemo = demoVehicle === 'repair';
+    if (this.repairDemo) this.roster.mbt = 1;
     if (demo) this.mode = 'free';
     this.highQuality = true;
     this.tacticalPaused = false;
@@ -478,6 +481,7 @@ class DefiladeArmorGame {
         // First check if user tapped an ally unit
         const hitAlly = this._pickUnitAtScreen(x, y, this.allies);
         if (hitAlly) {
+          if (cmdMode && this._assignEscort(hitAlly)) return;
           this._selectOnly(hitAlly);
           return;
         }
@@ -506,7 +510,7 @@ class DefiladeArmorGame {
       onToggleTacticalPause: () => this._toggleTacticalPause(),
       onToggleDirectControl: () => this._toggleDirectControl(),
       onDirectFire: () => {
-        if (this.directUnit && !this.directUnit.dead && this.directUnit.reloadTimer <= 0 && this.directUnit.burstRemaining <= 0) {
+        if (this.directUnit && !this.directUnit.dead && !this.directUnit.cfg.repairRange && this.directUnit.reloadTimer <= 0 && this.directUnit.burstRemaining <= 0) {
           this.directUnit.reloadTimer = this.directUnit.cfg.reloadTime;
           this.directUnit.burstRemaining = this.directUnit.cfg.burstCount;
           this.directUnit.burstTimer = 0;
@@ -629,8 +633,12 @@ class DefiladeArmorGame {
   _renderBriefSpecs() {
     const v = getVehicleConfig(this.previewVehicleId);
     this.el.specTitle.textContent = tr(v.gunLabel);
-    this.el.specDesc.textContent = tr(v.desc);
-    const rows = [
+    this.el.specDesc.textContent = v.repairRange && !this.isDesktop
+      ? tr('停车后自动维修附近友车。指令模式下点按友车可跟随，点“前往抢修”可自动寻找受损车辆。')
+      : tr(v.desc);
+    const rows = v.repairRange ? [
+      ['维修/秒', v.repairRate], ['装甲', v.stats.armor], ['机动', v.stats.mobility], ['范围/m', v.repairRange],
+    ] : [
       ['火力', v.stats.firepower],
       ['装甲', v.stats.armor],
       ['机动', v.stats.mobility],
@@ -875,6 +883,10 @@ class DefiladeArmorGame {
       [130, 171, 2.08], [133, 156, 2.08],
     ];
     const ids = vehicleOrder.flatMap(id => Array(this.roster[id]).fill(id));
+    if (this.repairDemo && this.mode === 'free' && ids.join() === 'mbt,repair') {
+      // Keep both vehicles on the open roadway for the guided practice view.
+      spots[1] = this.selectedMapId === 'kyiv' ? [197,24,-1.57] : [121,164,-1.06];
+    }
     return ids.map((id, slot) => [id, ...spots[slot]]);
   }
 
@@ -904,11 +916,15 @@ class DefiladeArmorGame {
     this.garageShowcase = [];
   }
 
+  _removeVehicle(u) {
+    releaseCrane(u);
+    u.wreckMaterials?.forEach(material => material.dispose());
+    this.scene.remove(u.rig.root);
+  }
+
   _clearEntities() {
     this._clearGarageShowcase();
-    for (const u of [...this.allies, ...this.enemies]) {
-      this.scene.remove(u.rig.root);
-    }
+    for (const u of [...this.allies, ...this.enemies]) this._removeVehicle(u);
     this.allies = [];
     this.enemies = [];
     for (const flight of this.flights) this.scene.remove(flight.mesh);
@@ -980,6 +996,7 @@ class DefiladeArmorGame {
   _spawnAllyUnit(vehicleId, slot, x, z, yaw) {
     const cfg = getVehicleConfig(vehicleId);
     const rig = this._cloneVehicleRig(vehicleId, 'ally');
+    if (cfg.repairRange) rig.service = attachCrane(rig.root);
     seat(rig.root, this.height, x, z, yaw);
     this.scene.add(rig.root);
 
@@ -999,7 +1016,7 @@ class DefiladeArmorGame {
       recoil: 0,
       hp: cfg.maxHp,
       maxHp: cfg.maxHp,
-      ammoType: cfg.swarm ? 'UAV' : vehicleId === 'mbt' || cfg.indirectRange ? 'HE' : 'AP',
+      ammoType: cfg.repairRange ? 'ARV' : cfg.swarm ? 'UAV' : vehicleId === 'mbt' || cfg.indirectRange ? 'HE' : 'AP',
       reloadTimer: 0,
       burstRemaining: 0,
       burstTimer: 0,
@@ -1025,6 +1042,14 @@ class DefiladeArmorGame {
 
     this.allies = this._formation().map(([id, x, z, yaw], slot) => this._spawnAllyUnit(id, slot, x, z, yaw));
 
+    const demoRepair = this.repairDemo && this.mode === 'free' && this.allies.length === 2
+      && this.allies[0].cfg.id === 'mbt' && this.allies[1].cfg.id === 'repair';
+    if (demoRepair) {
+      this.allies[0].hp = Math.round(this.allies[0].maxHp * 0.4);
+      this.allies[0].selected = false;
+      this.allies[1].order = { type: 'escort', target: this.allies[0] };
+    }
+
     // Position Defilade oblique RTS camera overlooking the platoon & battlefield
     const camInit = this.world?.data?.cameraStart || { x: 102, z: 178, yaw: 0.56, zoom: 82 };
     this.camTargetX = camInit.x;
@@ -1032,6 +1057,12 @@ class DefiladeArmorGame {
     this.camYaw = camInit.yaw;
     this.camZoom = this.isDesktop ? camInit.zoom : camInit.zoom + 14;
     this.camPitchOffset = 0;
+    if (demoRepair) {
+      this.camZoom = 32;
+      this.camPitchOffset = 0.2;
+      this.camTargetX = (this.allies[0].x + this.allies[1].x) / 2;
+      this.camTargetZ = (this.allies[0].z + this.allies[1].z) / 2;
+    }
 
     this.wave = 1;
     this.kills = 0;
@@ -1070,7 +1101,8 @@ class DefiladeArmorGame {
     } else {
       this.el.hudWave.textContent = tr('自由');
       const mapTitle = this.selectedMapId === 'kyiv' ? '基辅郊区 · 伊尔平河谷' : '同安家园';
-      this._toast(isEnglish ? `${tr(mapTitle)} · Free practice · Select a vehicle to begin.` : `${mapTitle} 自由演练 · 选择载具后下达行军或集火指令`);
+      if (demoRepair) this._toast('维修演练 · 随队抢修受损坦克', 'heal');
+      else this._toast(isEnglish ? `${tr(mapTitle)} · Free practice · Select a vehicle to begin.` : `${mapTitle} 自由演练 · 选择载具后下达行军或集火指令`);
       const freeSpawns = this.world?.data?.freeSpawns || [
         ['afv6x6', 18, 224, -1.05],
         ['afv8x8', -48, 264, -1.05],
@@ -1162,7 +1194,14 @@ class DefiladeArmorGame {
 
     // Show ammo type of primary selected unit on command card
     if (sel.length > 0) {
-      const primary = sel.find(u => !u.cfg.launcher) || sel[0];
+      const primary = sel.find(u => !u.cfg.launcher && !u.cfg.repairRange)
+        || sel.find(u => !u.cfg.repairRange) || sel[0];
+      this.el.cmdAmmo.title = primary.cfg.repairRange ? tr('前往抢修') + ' (G)' : tr('切换弹种 (G)');
+      if (primary.cfg.repairRange) {
+        this.el.cmdAmmoK.textContent = 'G';
+        this.el.cmdAmmoT.textContent = tr('前往抢修');
+        return;
+      }
       const a = primary.ammoType;
       this.el.cmdAmmoK.textContent = a;
       this.el.cmdAmmoT.textContent = primary.cfg.swarm ? tr('蜂群投放') : primary.cfg.rocketPod ? tr('高爆火箭') : a === 'HE' ? tr('高爆破拆') : tr('穿甲弹');
@@ -1290,14 +1329,30 @@ class DefiladeArmorGame {
     if (any) this._syncSelectionVisuals();
   }
 
+  _assignEscort(target) {
+    if (!target || target.dead || this.directUnit) return false;
+    const crews = this._getSelectedAllies().filter(u => u.cfg.repairRange && u !== target);
+    if (!crews.length) return false;
+    for (const u of crews) u.order = { type: 'escort', target };
+    this._spawnOrderPing(target.x, target.z, 0x41efba);
+    this._toast(isEnglish ? `Escorting ${tr(target.cfg.name)}` : `随队保障 · ${target.cfg.name}`, 'heal');
+    return true;
+  }
+
   _handleContextOrder(clientX, clientY, forcedFacing) {
     const sel = this._getSelectedAllies();
     if (sel.length === 0) return;
 
+    if (sel.some(u => u.cfg.repairRange)) {
+      const friend = this._pickUnitAtScreen(clientX, clientY, this.allies);
+      if (this._assignEscort(friend)) return;
+    }
+    const fighters = sel.filter(u => !u.cfg.repairRange);
     // 1. Check enemy focus-fire click
     const enemy = this._pickUnitAtScreen(clientX, clientY, this.enemies);
     if (enemy) {
-      for (const u of sel) {
+      if (!fighters.length) return this._toast('修理车无武装，请指定友车');
+      for (const u of fighters) {
         const path = this.world.findPath(u.x, u.z, enemy.x, enemy.z, u.cfg.radius + 0.7);
         u.order = {
           type: 'attack',
@@ -1319,7 +1374,8 @@ class DefiladeArmorGame {
     // 2. Check destructible breach click (cover props, then map buildings)
     const dest = this._pickDestructibleAtScreen(clientX, clientY) || this._pickBuildingAtScreen(clientX, clientY);
     if (dest) {
-      for (const u of sel) {
+      if (!fighters.length) return this._toast('修理车无武装，请指定友车');
+      for (const u of fighters) {
         if (!u.cfg.swarm) u.ammoType = 'HE';
         const path = this.world.findPath(u.x, u.z, dest.x, dest.z, u.cfg.radius + 0.7);
         u.order = {
@@ -1495,8 +1551,16 @@ class DefiladeArmorGame {
   _toggleSelectedAmmo() {
     const selected = this._getSelectedAllies();
     if (!selected.length) return;
-    const sel = selected.filter(u => !u.cfg.launcher);
-    if (!sel.length) return this._toast(selected[0].cfg.swarm ? '投放车仅使用无人机' : '海马斯仅使用高爆火箭');
+    if (selected.every(u => u.cfg.repairRange)) {
+      if (this.directUnit) return this._toast('停靠友车旁即可自动维修');
+      const patient = this.allies.filter(t => !t.dead && t.hp < t.maxHp &&
+        selected.some(u => u !== t)).sort((a,b) => a.hp/a.maxHp - b.hp/b.maxHp)[0];
+      if (!this._assignEscort(patient)) this._toast('暂无需要抢修的友车');
+      return;
+    }
+    const armed = selected.filter(u => !u.cfg.repairRange);
+    const sel = armed.filter(u => !u.cfg.launcher);
+    if (!sel.length) return this._toast(armed[0].cfg.swarm ? '投放车仅使用无人机' : '海马斯仅使用高爆火箭');
     const next = sel[0].ammoType === 'AP' ? 'HE' : 'AP';
     for (const u of sel) u.ammoType = next;
     this._syncSelectionVisuals();
@@ -1531,7 +1595,7 @@ class DefiladeArmorGame {
     if (this.mode === 'wave') this.reinforceCharges--;
 
     // Respawn on map entry road
-    this.scene.remove(deadSlot.rig.root);
+    this._removeVehicle(deadSlot);
     this._removeUnitPlate(deadSlot.id);
     const [rx, rz, ryaw] = this.world?.data?.reinforceSpawn || [134, 166, 2.08];
     const fresh = this._spawnAllyUnit(deadSlot.cfg.id, deadSlot.slot, rx, rz, ryaw);
@@ -1571,9 +1635,10 @@ class DefiladeArmorGame {
     this.directUnit = target;
     if (target.cfg.launcher) target.gunPitch = 0.48;
     this.directUnit.order = null;
-    this.el.directReticle.classList.remove('hidden');
+    this.el.directReticle.classList.toggle('hidden', Boolean(target.cfg.repairRange));
     this.el.cmdDirect.classList.add('active');
     this.el.cmdDirectT.textContent = tr('返回指挥');
+    if (target.cfg.repairRange) return this._toast('停靠友车旁即可自动维修');
     this._toast(isEnglish ? `Driving ${tr(target.cfg.name)} · WASD to drive · Mouse to aim · Click or Space to fire` : `F5 直接接管：${target.cfg.name}（WASD 驾驶 · 鼠标转向炮塔 · 左键/空格开火）`);
   }
 
@@ -1936,15 +2001,27 @@ class DefiladeArmorGame {
       target.deadTimer = 18.0;
       target.selected = false;
       if (this.directUnit === target) this._toggleDirectControl();
+      if (target.rig.service) {
+        target.patient = null;
+        target.rig.service.link.visible = false;
+      }
       target.rig.ring.visible = false;
       target.rig.chevron.visible = false;
       this._removeUnitPlate(target.id);
 
-      target.rig.root.traverse((o) => {
-        if (o.isMesh && o.material) {
-          const mats = Array.isArray(o.material) ? o.material : [o.material];
-          mats.forEach((m) => m.color && m.color.multiplyScalar(0.32));
+      // Allies share their template materials. Darken only this wreck.
+      const wreck = target.wreckMaterials = new Map();
+      const darken = material => {
+        if (!wreck.has(material)) {
+          const burnt = target.team === 'ally' ? material.clone() : material;
+          burnt.color?.multiplyScalar(0.32);
+          wreck.set(material, burnt);
         }
+        return wreck.get(material);
+      };
+      target.rig.root.traverse(o => {
+        if (!o.isMesh || !o.material) return;
+        o.material = Array.isArray(o.material) ? o.material.map(darken) : darken(o.material);
       });
       if (target.rig.turretPivot) target.rig.turretPivot.rotation.z = 0.2;
 
@@ -2164,6 +2241,26 @@ class DefiladeArmorGame {
     return mv;
   }
 
+  _driveRepair(u, dt) {
+    const order = u.order;
+    if (order?.type === 'escort') {
+      const t = order.target;
+      if (t.dead) u.order = null;
+      else if (!canReach(u, t, this.world)) {
+        this._followPath(u, t.x, t.z, null, dt, 1, order, true);
+        u.statusText = '前往抢修';
+        return;
+      }
+    } else if (order) {
+      const move = this._followPath(u, order.x, order.z, order.facing, dt, 0.95, order);
+      if (move.arrived) u.order = null;
+      u.statusText = '机动行军';
+      return;
+    }
+    u.speed = 0;
+    u.statusText = u.order ? '随队保障' : '维修待命';
+  }
+
   _updateAllies(dt) {
     if (this.repairCooldown > 0) this.repairCooldown = Math.max(0, this.repairCooldown - dt);
 
@@ -2201,11 +2298,13 @@ class DefiladeArmorGame {
             u.burstRemaining--;
             u.burstTimer = cfg.burstGap;
           }
-        } else if (this.input.directFiring && u.reloadTimer <= 0) {
+        } else if (!cfg.repairRange && this.input.directFiring && u.reloadTimer <= 0) {
           u.reloadTimer = cfg.reloadTime;
           u.burstRemaining = cfg.burstCount;
           u.burstTimer = 0;
         }
+      } else if (cfg.repairRange) {
+        this._driveRepair(u, dt);
       } else {
         // Autonomous Defilade Tactical AI per friendly unit
         let combatTarget = null;
@@ -2389,6 +2488,10 @@ class DefiladeArmorGame {
         }
       }
     }
+    servicePlatoon(this.allies, this.world, dt);
+    for (const u of this.allies) {
+      if (u.rig.service && !u.dead) updateCrane(u, dt);
+    }
   }
 
   _updateEnemies(dt) {
@@ -2400,7 +2503,7 @@ class DefiladeArmorGame {
       if (e.dead) {
         e.deadTimer -= dt;
         if (e.deadTimer <= 0) {
-          this.scene.remove(e.rig.root);
+          this._removeVehicle(e);
           this.enemies.splice(i, 1);
         }
         continue;
@@ -2712,14 +2815,16 @@ class DefiladeArmorGame {
       this.rangeRing.visible = true;
       this.rangeRing.position.set(sel[0].x, 0.22, sel[0].z);
       const isIndirectSel = Boolean(sel[0].cfg.indirectRange);
-      const scaleFactor = isIndirectSel ? sel[0].cfg.indirectRange / 140 : 1.0;
+      const repairRadius = sel[0].cfg.repairRange;
+      const scaleFactor = (repairRadius || sel[0].cfg.indirectRange || 140) / 140;
+      this.rangeRing.material.opacity = repairRadius ? 0.85 : 0.22;
       this.rangeRing.scale.set(scaleFactor,1,scaleFactor);
       const vertices = this.rangeRing.geometry.attributes.position;
       for (let i=0; i<vertices.count; i++) {
         vertices.setY(i, this.height(sel[0].x + vertices.getX(i)*scaleFactor, sel[0].z + vertices.getZ(i)*scaleFactor));
       }
       vertices.needsUpdate = true;
-      this.rangeRing.material.color.setHex(isIndirectSel ? 0xf59e0b : 0x4ade80);
+      this.rangeRing.material.color.setHex(repairRadius ? 0x34ffcd : isIndirectSel ? 0xf59e0b : 0x4ade80);
     } else {
       this.rangeRing.visible = false;
     }
@@ -2729,7 +2834,11 @@ class DefiladeArmorGame {
       let color = 0x4ade80;
       const pts = [new THREE.Vector3(u.x, 0.48, u.z)];
 
-      if (u.order.type === 'attack' && u.order.target && !u.order.target.dead) {
+      if (u.order.type === 'escort' && !u.order.target.dead) {
+        if (u.patient === u.order.target) continue;
+        color = 0x41efba;
+        pts.push(new THREE.Vector3(u.order.target.x, 0.48, u.order.target.z));
+      } else if (u.order.type === 'attack' && u.order.target && !u.order.target.dead) {
         color = 0xef4444;
         if (u.order.path && u.order.path.length > 0) {
           for (let k = u.order.pathIdx || 0; k < u.order.path.length; k++) {
@@ -2811,6 +2920,7 @@ class DefiladeArmorGame {
         continue;
       }
       plate.el.style.display = 'flex';
+      plate.el.classList.toggle('servicing', u.team === 'ally' && this.allies.some(a => !a.dead && a.patient === u));
       plate.el.style.transform = `translate3d(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
       plate.fill.style.width = `${Math.round((u.hp / u.maxHp) * 100)}%`;
     }
@@ -2850,7 +2960,10 @@ class DefiladeArmorGame {
           stEl.textContent = (isEnglish ? 'Reload ' : '装填 ') + Math.ceil(u.reloadTimer) + 's';
         }
       }
-      if (hptEl) hptEl.textContent = `${u.hp}`;
+      if (stEl && u.patient && !u.dead && !u.patient.dead) {
+        stEl.textContent = u.patient === u ? tr('自修中') : tr('抢修中') + ' · ' + (u.patient.slot + 1);
+      }
+      if (hptEl) hptEl.textContent = String(Math.ceil(u.hp));
       if (ammoEl) ammoEl.textContent = u.ammoType;
     });
 
