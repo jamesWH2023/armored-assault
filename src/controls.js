@@ -336,6 +336,8 @@ export class RtsInputController {
           this.cb.onRepairSelected?.();
         } else if (code === 'KeyB') {
           this.cb.onArmAirstrike?.();
+        } else if (code === 'KeyF') {
+          this.cb.onDeploySmoke?.();
         } else if (code === 'KeyC' || code === 'Home') {
           this.cb.onFocusSelected?.();
         }
@@ -343,6 +345,7 @@ export class RtsInputController {
         // Direct control hotkeys
         if (code === 'KeyG') this.cb.onToggleAmmo?.();
         else if (code === 'KeyR') this.cb.onRepairSelected?.();
+        else if (code === 'KeyF') this.cb.onDeploySmoke?.();
       }
     });
 

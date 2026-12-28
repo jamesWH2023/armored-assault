@@ -13,6 +13,7 @@ import { RtsInputController } from './controls.js';
 import { Minimap } from './minimap.js';
 import { VfxSystem } from './vfx.js';
 import { AirstrikeSystem } from './airstrike.js';
+import { SMOKE_COOLDOWN, SMOKE_DURATION, SMOKE_RADIUS, createSmokeCloud, updateSmokeClouds, isTargetConcealedBySmoke, isInsideSmoke, shouldAutoDeploySmoke } from './smoke.js';
 
 const MAX_PLATOON = 5;
 const vehicleOrder = ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm', 'himars', 'swarm', 'repair'];
@@ -81,6 +82,7 @@ class DefiladeArmorGame {
     this.waveClearTimer = 0;
     this.repairCooldown = 0;
     this.reinforceCharges = 0;
+    this.smokeClouds = [];
     this.cameraShake = 0;
 
     // Defilade Oblique Top-Down RTS Camera state
@@ -271,6 +273,8 @@ class DefiladeArmorGame {
       cmdAmmoT: document.getElementById('cmd-ammo-t'),
       cmdRepair: document.getElementById('cmd-repair'),
       cmdRepairT: document.getElementById('cmd-repair-t'),
+      cmdSmoke: document.getElementById('cmd-smoke'),
+      cmdSmokeT: document.getElementById('cmd-smoke-t'),
       cmdAirstrike: document.getElementById('cmd-airstrike'),
       cmdAirstrikeT: document.getElementById('cmd-airstrike-t'),
       cmdDirect: document.getElementById('cmd-direct'),
@@ -358,6 +362,7 @@ class DefiladeArmorGame {
     this.el.cmdStop.addEventListener('click', () => this._stopSelected());
     this.el.cmdAmmo.addEventListener('click', () => this._toggleSelectedAmmo());
     this.el.cmdRepair.addEventListener('click', () => this._repairSelected());
+    this.el.cmdSmoke?.addEventListener('click', () => this._deploySmoke());
     this.el.cmdAirstrike.addEventListener('click', () => this._armAirstrike());
     this.el.cmdDirect.addEventListener('click', () => this._toggleDirectControl());
     this.el.cmdTouchMode.addEventListener('click', () => {
@@ -528,6 +533,7 @@ class DefiladeArmorGame {
       onStopSelected: () => this._stopSelected(),
       onToggleAmmo: () => this._toggleSelectedAmmo(),
       onRepairSelected: () => this._repairSelected(),
+      onDeploySmoke: () => this._deploySmoke(),
       onFocusSelected: () => this._focusSelectedOrPlatoon(),
       onEscape: () => {
         if (this.directUnit) {
@@ -1036,6 +1042,7 @@ class DefiladeArmorGame {
       selected: true,
       order: null, // { type: 'move'|'attackMove'|'attack'|'breach', x, z, facing, target }
       dead: false,
+      smokeCooldown: 0,
       statusText: cfg.indirectRange ? '曲射待命' : '待命设伏',
     };
     if (cfg.indirectRange && rig.gunPivot) {
@@ -1083,6 +1090,7 @@ class DefiladeArmorGame {
     this.waveClearTimer = 0;
     this.repairCooldown = 0;
     this.reinforceCharges = 0;
+    this.smokeClouds = [];
     this.tacticalPaused = false;
     this.attackMoveArmed = false;
     this.airstrikeArmed = false;
@@ -1599,6 +1607,54 @@ class DefiladeArmorGame {
     this._toast(isEnglish ? `Repairs complete · Vehicles repaired: ${injured.length}` : `工程抢修完成：已恢复 ${injured.length} 辆载具装甲`, 'heal');
   }
 
+  _triggerSmokeFor(u, auto = false) {
+    if (!u || u.dead || !u.cfg?.hasSmoke || (u.smokeCooldown || 0) > 0) return false;
+    if (auto && isInsideSmoke(u.x, u.z, this.smokeClouds)) return false;
+    u.smokeCooldown = SMOKE_COOLDOWN;
+    this.smokeClouds.push(createSmokeCloud(u.x, u.z, SMOKE_RADIUS, SMOKE_DURATION));
+    this.vfx.spawnSmokeScreen(
+      new THREE.Vector3(u.x, this.height(u.x, u.z), u.z),
+      u.turretWorldYaw ?? u.yaw,
+      SMOKE_RADIUS,
+      SMOKE_DURATION,
+    );
+    const dist = Math.hypot(u.x - this.camTargetX, u.z - this.camTargetZ);
+    this.sound.play('impact_ground_he', { volume: 0.44, rate: 1.65, distance: dist * 0.85 });
+    u.statusText = '烟雾遮蔽';
+    if (auto) {
+      this._toast(
+        isEnglish
+          ? `MBT under fire · Auto smoke deployed (${SMOKE_DURATION}s)`
+          : `主战坦克遇袭，自动释放烟雾弹掩护（${SMOKE_DURATION} 秒）`,
+      );
+    }
+    return true;
+  }
+
+  _deploySmoke() {
+    if (this.state !== 'playing') return;
+    const candidates = this.directUnit && !this.directUnit.dead
+      ? [this.directUnit]
+      : this._getSelectedAllies();
+    const mbts = candidates.filter((u) => !u.dead && u.cfg.hasSmoke);
+    if (!mbts.length) {
+      this._toast('请先选中主战坦克以释放烟雾弹');
+      return;
+    }
+    const ready = mbts.filter((u) => (u.smokeCooldown || 0) <= 0);
+    if (!ready.length) {
+      const wait = Math.ceil(Math.min(...mbts.map((u) => u.smokeCooldown || 0)));
+      this._toast(isEnglish ? `Smoke ready in ${wait}s` : `烟雾弹装填中，剩余 ${wait} 秒`);
+      return;
+    }
+    for (const u of ready) this._triggerSmokeFor(u, false);
+    this._toast(
+      isEnglish
+        ? `Smoke screen deployed (${ready.length}) · Enemy targeting blocked for ${SMOKE_DURATION}s`
+        : `主战坦克已释放烟雾弹（${ready.length} 辆），${SMOKE_DURATION} 秒内敌方无法瞄准射击`,
+    );
+  }
+
   _callReinforcement() {
     const deadSlot = this.allies.find((u) => u.dead);
     if (!deadSlot) {
@@ -2017,6 +2073,10 @@ class DefiladeArmorGame {
       this.sound.play('impact_armor_penetration', { volume: 0.85, distance: dist * 0.7 });
     }
 
+    if (shouldAutoDeploySmoke(target, shooter, this.smokeClouds)) {
+      this._triggerSmokeFor(target, true);
+    }
+
     if (target.hp <= 0) {
       target.dead = true;
       target.deadTimer = 18.0;
@@ -2126,6 +2186,7 @@ class DefiladeArmorGame {
     this.state = 'garage';
     this.directUnit = null;
     this.tacticalPaused = false;
+    this.smokeClouds = [];
     this.el.modal.classList.add('hidden');
     this.el.hud.classList.add('hidden');
     this.el.tpBanner.classList.add('hidden');
@@ -2141,6 +2202,7 @@ class DefiladeArmorGame {
     const foes = unit.team === 'ally' ? this.enemies : this.allies;
     for (const f of foes) {
       if (f.dead) continue;
+      if (unit.team === 'enemy' && isTargetConcealedBySmoke(unit, f, this.smokeClouds)) continue;
       const d = Math.hypot(f.x - unit.x, f.z - unit.z);
       if (d > range) continue;
       // Indirect fire can clear buildings without direct line of sight.
@@ -2284,8 +2346,10 @@ class DefiladeArmorGame {
 
   _updateAllies(dt) {
     if (this.repairCooldown > 0) this.repairCooldown = Math.max(0, this.repairCooldown - dt);
+    updateSmokeClouds(this.smokeClouds, dt);
 
     for (const u of this.allies) {
+      if (u.smokeCooldown > 0) u.smokeCooldown = Math.max(0, u.smokeCooldown - dt);
       if (u.dead) continue;
       const cfg = u.cfg;
 
@@ -2531,10 +2595,11 @@ class DefiladeArmorGame {
       }
       aliveEnemies++;
 
-      // Pick nearest living ally
+      // Pick nearest living ally NOT concealed by smoke
       let targetAlly = null;
       let bestDist = 1e9;
       for (const a of aliveAllies) {
+        if (isTargetConcealedBySmoke(e, a, this.smokeClouds)) continue;
         const d = Math.hypot(a.x - e.x, a.z - e.z);
         if (d < bestDist) {
           bestDist = d;
@@ -2571,6 +2636,9 @@ class DefiladeArmorGame {
           if (hasLOS && bestDist < engageMax && Math.abs(diff) < 0.16 && e.reloadTimer <= 0) {
             this._fireOneRound(e, new THREE.Vector3(targetAlly.x, 1.5, targetAlly.z));
             e.reloadTimer = e.cfg.reloadTime * (1.28 + Math.random() * 0.5);
+            if (shouldAutoDeploySmoke(targetAlly, e, this.smokeClouds)) {
+              this._triggerSmokeFor(targetAlly, true);
+            }
           }
         }
       }
@@ -2997,6 +3065,29 @@ class DefiladeArmorGame {
     } else {
       this.el.cmdRepair.disabled = false;
       this.el.cmdRepairT.textContent = tr('应急抢修');
+    }
+
+    if (this.el.cmdSmoke && this.el.cmdSmokeT) {
+      const smokeCandidates = this.directUnit && !this.directUnit.dead
+        ? [this.directUnit]
+        : this._getSelectedAllies();
+      const mbts = smokeCandidates.filter((u) => !u.dead && u.cfg.hasSmoke);
+      const readyMbts = mbts.filter((u) => (u.smokeCooldown || 0) <= 0);
+      if (!mbts.length) {
+        this.el.cmdSmoke.disabled = true;
+        this.el.cmdSmokeT.textContent = tr('烟雾弹');
+      } else if (!readyMbts.length) {
+        const wait = Math.ceil(Math.min(...mbts.map((u) => u.smokeCooldown || 0)));
+        this.el.cmdSmoke.disabled = true;
+        this.el.cmdSmokeT.textContent = `${wait}s`;
+      } else {
+        this.el.cmdSmoke.disabled = false;
+        this.el.cmdSmokeT.textContent = tr('烟雾弹');
+      }
+      this.el.cmdSmoke.classList.toggle(
+        'active',
+        mbts.some((u) => isInsideSmoke(u.x, u.z, this.smokeClouds)),
+      );
     }
 
     if (this.airstrike && !this.airstrike.canCall()) {

@@ -187,6 +187,7 @@ export class VfxSystem {
     this.rings = [];
     this.scorchDecals = [];
     this.smokers = [];
+    this.smokeScreens = [];
 
     // Procedural textures (shared across all sprites — zero GC churn)
     this.smokeTex = createCloudPuffTexture(9001, false);
@@ -652,7 +653,62 @@ export class VfxSystem {
     }
     this.scorchDecals = [];
     this.smokers = [];
+    this.smokeScreens = [];
     this.flashLight.intensity = 0;
+  }
+
+  /**
+   * Tactical white-gray smoke grenade screen deployed by Main Battle Tanks.
+   * Pops outward across a front fan of canisters and sustains dense billowing cover.
+   */
+  spawnSmokeScreen(pos, forwardYaw = 0, radius = 16, duration = 10) {
+    const baseY = this.height ? this.height(pos.x, pos.z) : pos.y;
+    const basePos = new THREE.Vector3(pos.x, baseY + 1.8, pos.z);
+    // Initial bursting smoke-grenade discharges fanning slightly around the turret
+    const offsets = [-1.15, -0.58, 0, 0.58, 1.15, 2.35];
+    for (const aOff of offsets) {
+      const a = forwardYaw + aOff;
+      const dist = radius * (0.28 + Math.random() * 0.24);
+      const px = pos.x - Math.sin(a) * dist;
+      const pz = pos.z - Math.cos(a) * dist;
+      const py = (this.height ? this.height(px, pz) : baseY) + 1.3;
+      this._spawnSprite({
+        tex: this.glowTex,
+        pos: basePos.clone().add(new THREE.Vector3(-Math.sin(a) * 1.8, 0.8, -Math.cos(a) * 1.8)),
+        vel: new THREE.Vector3(-Math.sin(a) * 5, 2.4, -Math.cos(a) * 5),
+        colorStart: 0xf1f5f9,
+        colorEnd: 0x94a3b8,
+        sizeStart: 1.4,
+        sizeEnd: 3.4,
+        life: 0.22,
+        gravity: 0,
+        drag: 3,
+        opacity: 0.72,
+        additive: true,
+      });
+      for (let k = 0; k < 2; k++) {
+        this._spawnSprite({
+          tex: this.smokeTex,
+          pos: new THREE.Vector3(px + (Math.random() - 0.5) * 3.5, py + Math.random() * 2.2, pz + (Math.random() - 0.5) * 3.5),
+          vel: new THREE.Vector3(-Math.sin(a) * (1.8 + Math.random() * 2.2), 1.4 + Math.random() * 1.8, -Math.cos(a) * (1.8 + Math.random() * 2.2)),
+          colorStart: 0xf4f7fa,
+          colorEnd: 0xcbd5e1,
+          sizeStart: 4.8,
+          sizeEnd: 13.8,
+          life: 2.8 + Math.random() * 1.2,
+          gravity: -0.35,
+          drag: 1.1,
+          opacity: 0.88,
+        });
+      }
+    }
+    this.smokeScreens.push({
+      x: pos.x,
+      z: pos.z,
+      radius,
+      life: Math.max(0.5, duration - 1.2),
+      timer: 0.15,
+    });
   }
 
   update(dt) {
@@ -809,6 +865,41 @@ export class VfxSystem {
           opacity: 0.85,
           additive: true,
         });
+      }
+    }
+
+    // Active MBT tactical smoke screens
+    for (let i = this.smokeScreens.length - 1; i >= 0; i--) {
+      const sc = this.smokeScreens[i];
+      sc.life -= dt;
+      if (sc.life <= 0) {
+        this.smokeScreens.splice(i, 1);
+        continue;
+      }
+      sc.timer -= dt;
+      if (sc.timer <= 0) {
+        sc.timer = 0.42;
+        const fade = Math.min(1, sc.life / 1.8);
+        for (let k = 0; k < 2; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.sqrt(Math.random()) * sc.radius * 0.65;
+          const px = sc.x + Math.cos(ang) * dist;
+          const pz = sc.z + Math.sin(ang) * dist;
+          const py = (this.height ? this.height(px, pz) : 0) + 1.6 + Math.random() * 2.8;
+          this._spawnSprite({
+            tex: this.smokeTex,
+            pos: new THREE.Vector3(px, py, pz),
+            vel: new THREE.Vector3((Math.random() - 0.5) * 1.6, 0.9 + Math.random() * 1.1, (Math.random() - 0.5) * 1.6),
+            colorStart: 0xf1f5f9,
+            colorEnd: 0xbec9d6,
+            sizeStart: 6.4,
+            sizeEnd: 15.2,
+            life: 2.3 + Math.random() * 0.9,
+            gravity: -0.25,
+            drag: 0.9,
+            opacity: 0.82 * fade,
+          });
+        }
       }
     }
   }

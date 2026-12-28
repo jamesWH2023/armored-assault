@@ -3,9 +3,10 @@ export const VEHICLES = [
     id: 'mbt',
     name: '主战坦克 MBT',
     role: '重型主战 · 120mm 滑膛炮',
-    gunLabel: '120mm 主炮 / 强力撞击',
-    desc: '62 吨级重型履带主战坦克，正面装甲厚重、120mm 高爆弹具备最强建筑破拆与穿甲威力，可直接撞毁小区闸门与路障。',
+    gunLabel: '120mm 主炮 / 烟雾弹 / 强力撞击',
+    desc: '62 吨级重型履带主战坦克，正面装甲厚重、120mm 高爆弹具备最强建筑破拆与穿甲威力，可直接撞毁小区闸门与路障；遇袭自动或按 F 释放烟雾弹遮蔽敌方瞄准与射击。',
     glb: './assets/vehicles/mbt.glb',
+    hasSmoke: true,
     maxHp: 1500,
     maxSpeed: 15.5,       // m/s (~56 km/h)
     reverseSpeed: 7.5,

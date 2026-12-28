@@ -557,7 +557,7 @@ html, body {
 
 .cmd-grid {
   display: grid;
-  grid-template-columns: repeat(3, 74px);
+  grid-template-columns: repeat(4, 70px);
   gap: 6px;
 }
 
@@ -599,6 +599,15 @@ html, body {
   border-color: #ef4444;
   background: rgba(239, 68, 68, 0.36);
   box-shadow: 0 0 16px rgba(239, 68, 68, 0.45);
+}
+
+.cmd-btn.smoke-btn {
+  border-color: rgba(148, 163, 184, 0.68);
+  background: linear-gradient(160deg, rgba(71, 85, 105, 0.72), rgba(24, 32, 44, 0.9));
+}
+
+.cmd-btn.smoke-btn .cmd-k {
+  color: #e2e8f0;
 }
 
 .cmd-k {
