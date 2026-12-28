@@ -1,6 +1,6 @@
 import { initLanguage, isEnglish, t as tr } from './i18n.js';
 import './styles.css';
-import { attachCrane, canReach, servicePlatoon, updateCrane, releaseCrane } from './repair.js';
+import { repairDemoSpot, attachCrane, canReach, servicePlatoon, updateCrane, releaseCrane } from './repair.js';
 import { swarmRoster, launchFirefly, animateFirefly } from './swarm.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -37,7 +37,7 @@ class DefiladeArmorGame {
 
     this.state = 'loading'; // loading | garage | playing | modal
     this.mode = 'wave';     // wave | free
-    this.selectedMapId = 'tongan'; // tongan | kyiv
+    this.selectedMapId = 'tongan';
     const demoVehicle = urlParams.get('vehicle');
     const demo = vehicleOrder.includes(demoVehicle);
     this.previewVehicleId = demo ? demoVehicle : 'mbt';
@@ -903,8 +903,7 @@ class DefiladeArmorGame {
     ];
     const ids = vehicleOrder.flatMap(id => Array(this.roster[id]).fill(id));
     if (this.repairDemo && this.mode === 'free' && ids.join() === 'mbt,repair') {
-      // Keep both vehicles on the open roadway for the guided practice view.
-      spots[1] = this.selectedMapId === 'kyiv' ? [197,24,-1.57] : [121,164,-1.06];
+      spots[1] = repairDemoSpot(this.selectedMapId, spots[0]);
     }
     return ids.map((id, slot) => [id, ...spots[slot]]);
   }

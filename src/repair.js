@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 
+export function repairDemoSpot(mapId, [x, z]) {
+  // Keep the road maps on pavement and place the crew alongside the tank on the plaza.
+  if (mapId === 'tongan') return [x + 11, z - 6, -1.06];
+  if (mapId === 'kyiv') return [x + 13, z, -1.57];
+  return [x, z + 12, 0.4];
+}
+
 export function canReach(unit, target, world) {
   return Math.hypot(target.x - unit.x, target.z - unit.z) <= unit.cfg.repairRange
     && world.hasLineOfSight(unit.x, unit.z, target.x, target.z);

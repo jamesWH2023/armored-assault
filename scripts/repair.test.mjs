@@ -2,13 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VEHICLES, getVehicleConfig } from '../src/vehicles.js';
-import { servicePlatoon } from '../src/repair.js';
+import { repairDemoSpot, servicePlatoon } from '../src/repair.js';
 
 const clear = { hasLineOfSight: () => true };
 function vehicle(id = 'repair', damage = 0) {
   const cfg = getVehicleConfig(id);
   return { cfg, team: 'ally', x: 0, z: 0, speed: 0, hp: cfg.maxHp - damage,
     maxHp: cfg.maxHp, dead: false };
+}
+
+for (const mapId of ['tongan', 'kyiv', 'kharkiv']) {
+  test('repair practice starts in service range on ' + mapId, () => {
+    const file = mapId === 'tongan' ? 'world_data' : 'world_' + mapId;
+    const map = JSON.parse(readFileSync(new URL('../public/assets/' + file + '.json', import.meta.url)));
+    const tank = vehicle('mbt', 200), crew = vehicle();
+    const [, x, z] = map.startFormation?.[0] ?? ['mbt', 110, 170];
+    tank.x = x;
+    tank.z = z;
+    [crew.x, crew.z] = repairDemoSpot(mapId, [x, z]);
+    const distance = Math.hypot(crew.x - x, crew.z - z);
+    assert.ok(distance > tank.cfg.radius + crew.cfg.radius + 0.6);
+    assert.ok(distance <= crew.cfg.repairRange, 'spawn distance: ' + distance);
+    crew.order = { type: 'escort', target: tank };
+    servicePlatoon([tank, crew], clear, 1 / 60);
+    assert.equal(crew.patient, tank);
+    assert.ok(tank.hp > tank.maxHp - 200);
+  });
 }
 
 for (const cfg of VEHICLES) {
