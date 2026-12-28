@@ -1,5 +1,6 @@
 import { initLanguage, isEnglish, t as tr } from './i18n.js';
 import './styles.css';
+import { swarmRoster, launchFirefly, animateFirefly } from './swarm.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
@@ -13,9 +14,9 @@ import { VfxSystem } from './vfx.js';
 import { AirstrikeSystem } from './airstrike.js';
 
 const MAX_PLATOON = 5;
-const vehicleOrder = ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm', 'himars'];
+const vehicleOrder = ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm', 'himars', 'swarm'];
 const defaultRoster = () => Object.fromEntries(vehicleOrder.map((id, i) => [id, Number(i < MAX_PLATOON)]));
-const shortNames = { mbt: 'MBT', afv6x6: '6×6', afv8x8: '8×8', ifv: 'IFV', spm: 'Mortar', himars: 'HIMARS' };
+const shortNames = { mbt: 'MBT', afv6x6: '6×6', afv8x8: '8×8', ifv: 'IFV', spm: 'Mortar', himars: 'HIMARS', swarm: 'SWARM' };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wrapAngle = (a) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -66,6 +67,7 @@ class DefiladeArmorGame {
     this.allies = [];
     this.enemies = [];
     this.projectiles = [];
+    this.flights = [];
     this.pickups = [];
     this.unitPlates = new Map();
 
@@ -657,7 +659,7 @@ class DefiladeArmorGame {
         gltfLoader.load(url, resolve, undefined, reject);
       });
 
-    const totalTasks = 5 + VEHICLES.length;
+    const totalTasks = 6 + VEHICLES.length;
     let done = 0;
     const bump = (label) => {
       done++;
@@ -703,6 +705,18 @@ class DefiladeArmorGame {
           });
           this.vehicleTemplates.set(v.id, gltf.scene);
           bump(isEnglish ? `Loading ${tr(v.name)}` : `加载 ${v.name}`);
+        }),
+        loadGlb('./assets/vehicles/firefly.glb').then(({scene}) => {
+          this.firefly = scene;
+          this.firefly.traverse(obj => { if (obj.isMesh) obj.castShadow = true; });
+          const beacon = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: this.vfx.glowTex, color: 0x41ffed, transparent: true,
+            blending: THREE.AdditiveBlending, depthWrite: false,
+          }));
+          beacon.position.set(0, 0.05, -0.95);
+          beacon.scale.set(1.65, 1.65, 1);
+          this.firefly.add(beacon);
+          bump('加载蜂群无人机');
         }),
         loadGlb('./assets/vehicles/b1b_lancer.glb').then((gltf) => {
           gltf.scene.traverse((obj) => {
@@ -897,6 +911,8 @@ class DefiladeArmorGame {
     }
     this.allies = [];
     this.enemies = [];
+    for (const flight of this.flights) this.scene.remove(flight.mesh);
+    this.flights.length = 0;
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
       p.mesh.traverse((o) => {
@@ -983,7 +999,7 @@ class DefiladeArmorGame {
       recoil: 0,
       hp: cfg.maxHp,
       maxHp: cfg.maxHp,
-      ammoType: vehicleId === 'mbt' || cfg.indirectRange ? 'HE' : 'AP',
+      ammoType: cfg.swarm ? 'UAV' : vehicleId === 'mbt' || cfg.indirectRange ? 'HE' : 'AP',
       reloadTimer: 0,
       burstRemaining: 0,
       burstTimer: 0,
@@ -1146,10 +1162,10 @@ class DefiladeArmorGame {
 
     // Show ammo type of primary selected unit on command card
     if (sel.length > 0) {
-      const primary = sel.find(u => !u.cfg.rocketPod) || sel[0];
+      const primary = sel.find(u => !u.cfg.launcher) || sel[0];
       const a = primary.ammoType;
       this.el.cmdAmmoK.textContent = a;
-      this.el.cmdAmmoT.textContent = primary.cfg.rocketPod ? tr('高爆火箭') : a === 'HE' ? tr('高爆破拆') : tr('穿甲弹');
+      this.el.cmdAmmoT.textContent = primary.cfg.swarm ? tr('蜂群投放') : primary.cfg.rocketPod ? tr('高爆火箭') : a === 'HE' ? tr('高爆破拆') : tr('穿甲弹');
     }
   }
 
@@ -1304,7 +1320,7 @@ class DefiladeArmorGame {
     const dest = this._pickDestructibleAtScreen(clientX, clientY) || this._pickBuildingAtScreen(clientX, clientY);
     if (dest) {
       for (const u of sel) {
-        u.ammoType = 'HE';
+        if (!u.cfg.swarm) u.ammoType = 'HE';
         const path = this.world.findPath(u.x, u.z, dest.x, dest.z, u.cfg.radius + 0.7);
         u.order = {
           type: 'breach',
@@ -1479,8 +1495,8 @@ class DefiladeArmorGame {
   _toggleSelectedAmmo() {
     const selected = this._getSelectedAllies();
     if (!selected.length) return;
-    const sel = selected.filter(u => !u.cfg.rocketPod);
-    if (!sel.length) return this._toast('海马斯仅使用高爆火箭');
+    const sel = selected.filter(u => !u.cfg.launcher);
+    if (!sel.length) return this._toast(selected[0].cfg.swarm ? '投放车仅使用无人机' : '海马斯仅使用高爆火箭');
     const next = sel[0].ammoType === 'AP' ? 'HE' : 'AP';
     for (const u of sel) u.ammoType = next;
     this._syncSelectionVisuals();
@@ -1553,7 +1569,7 @@ class DefiladeArmorGame {
     if (this.tacticalPaused) this._toggleTacticalPause();
     this._selectOnly(target);
     this.directUnit = target;
-    if (target.cfg.rocketPod) target.gunPitch = 0.48;
+    if (target.cfg.launcher) target.gunPitch = 0.48;
     this.directUnit.order = null;
     this.el.directReticle.classList.remove('hidden');
     this.el.cmdDirect.classList.add('active');
@@ -1660,7 +1676,32 @@ class DefiladeArmorGame {
     unit.gunPitch = THREE.MathUtils.damp(unit.gunPitch || 0, pitch, 9, dt);
   }
 
-  _fireOneRound(shooter, targetPos) {
+  _updateFlights(dt) {
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const f = this.flights[i];
+      const state = animateFirefly(f, dt, this.height);
+      if (state === 'flying') {
+        f.trailTimer -= dt;
+        if (f.trailTimer <= 0) {
+          this.vfx.spawnTrailPuff(f.mesh.position, false);
+          f.trailTimer = 0.13;
+        }
+        continue;
+      }
+      // Mesh resources belong to the shared GLB template.
+      this.scene.remove(f.mesh);
+      this.flights.splice(i, 1);
+      if (state === 'expire') continue;
+      if (f.target) {
+        this._damageUnit(f.target, f.damage, f.end, 'HE', f.shooter);
+        this._applySplash(f, f.end);
+      } else {
+        this._explodeProjectile(f, f.end, 'ground');
+      }
+    }
+  }
+
+  _fireOneRound(shooter, targetPos, preferred = null) {
     seat(shooter.rig.root, this.height, shooter.x, shooter.z, shooter.yaw);
     if (shooter.rig.turretPivot) shooter.rig.turretPivot.rotation.y = shooter.turretLocalYaw;
     if (shooter.rig.gunPivot) shooter.rig.gunPivot.rotation.x = shooter.gunPitch || 0;
@@ -1668,7 +1709,7 @@ class DefiladeArmorGame {
     const ammoType = shooter.ammoType || 'AP';
     const muzzleWorld = new THREE.Vector3();
     const shot = cfg.burstCount - shooter.burstRemaining;
-    const muzzle = shooter.rig.muzzles[cfg.rocketPod ? shot : 0];
+    const muzzle = shooter.rig.muzzles[cfg.launcher ? shot : 0];
     if (muzzle) {
       muzzle.getWorldPosition(muzzleWorld);
     } else {
@@ -1676,6 +1717,22 @@ class DefiladeArmorGame {
     }
 
     const aim = targetPos.clone();
+    if (cfg.swarm) {
+      if (!shot || !shooter.swarmRoster) {
+        shooter.swarmRoster = shooter.order?.type === 'breach'
+          ? [] : swarmRoster(shooter, this.enemies, preferred);
+        for (const foe of shooter.swarmRoster.slice(0, cfg.burstCount)) {
+          this._spawnOrderPing(foe.x, foe.z, 0x50e4d4);
+        }
+        this.sound.play('autocannon_burst', { volume: 0.32, rate: 1.45 });
+      }
+      aim.y += this.height(aim.x, aim.z);
+      const flight = launchFirefly(this.firefly, shooter, muzzleWorld, aim, shot);
+      this.scene.add(flight.mesh);
+      this.flights.push(flight);
+      this.vfx.spawnTrailPuff(muzzleWorld, false);
+      return;
+    }
     if (cfg.rocketPod) {
       // Each salvo paints a small hexagon around the selected point.
       const angle = shooter.turretWorldYaw + shot * Math.PI / 3;
@@ -2167,7 +2224,7 @@ class DefiladeArmorGame {
               // Face frontal armor toward enemy!
               const faceYaw = Math.atan2(-(combatTarget.x - u.x), -(combatTarget.z - u.z));
               this._steerAndMoveUnit(u, u.x, u.z, faceYaw, dt, 0.5);
-              u.statusText = cfg.rocketPod ? '火箭齐射' : cfg.indirectRange ? '120mm 曲射轰击' : '正面对射';
+              u.statusText = cfg.swarm ? '蜂群分击' : cfg.rocketPod ? '火箭齐射' : cfg.indirectRange ? '120mm 曲射轰击' : '正面对射';
             }
           } else {
             u.order = null;
@@ -2230,11 +2287,11 @@ class DefiladeArmorGame {
 
           if (cfg.indirectRange) {
             const dist = Math.hypot(fireGoal.x - u.x, fireGoal.z - u.z);
-            const targetElev = cfg.rocketPod ? 0.62 : clamp(1.16 - dist * 0.0014, 0.78, 1.18);
+            const targetElev = cfg.launcher ? 0.62 : clamp(1.16 - dist * 0.0014, 0.78, 1.18);
             u.gunPitch += (targetElev - u.gunPitch) * Math.min(1, dt * 3.8);
           }
 
-          const podReady = !cfg.rocketPod || u.gunPitch > 0.46;
+          const podReady = !cfg.launcher || u.gunPitch > 0.46;
           if (podReady && u.reloadTimer <= 0 && u.burstRemaining <= 0 && Math.abs(diff) < 0.14) {
             const dist = Math.hypot(fireGoal.x - u.x, fireGoal.z - u.z);
             const maxR = cfg.indirectRange || 146;
@@ -2250,7 +2307,7 @@ class DefiladeArmorGame {
           u.turretLocalYaw = wrapAngle(u.turretLocalYaw + clamp(diff, -cfg.turretRate * 0.6 * dt, cfg.turretRate * 0.6 * dt));
           u.turretWorldYaw = wrapAngle(u.yaw + u.turretLocalYaw);
           if (cfg.indirectRange) {
-            const restPitch = cfg.rocketPod ? 0 : 0.48;
+            const restPitch = cfg.launcher ? 0 : 0.48;
             u.gunPitch += (restPitch - u.gunPitch) * Math.min(1, dt * 2.5);
           }
         }
@@ -2259,7 +2316,7 @@ class DefiladeArmorGame {
         if (u.burstRemaining > 0) {
           u.burstTimer -= dt;
           if (u.burstTimer <= 0 && fireGoal) {
-            this._fireOneRound(u, fireGoal);
+            this._fireOneRound(u, fireGoal, combatTarget);
             u.burstRemaining--;
             u.burstTimer = cfg.burstGap;
           } else if (!fireGoal) {
@@ -2584,7 +2641,7 @@ class DefiladeArmorGame {
       const camX = u.x + Math.sin(yaw) * 14.2;
       const camZ = u.z + Math.cos(yaw) * 14.2;
       // Look over the raised rocket pod rather than through its back plate.
-      const chaseHeight = u.cfg.rocketPod ? 9.4 : 5.4;
+      const chaseHeight = u.cfg.swarm ? 11 : u.cfg.rocketPod ? 9.4 : 5.4;
       this.camera.position.set(camX + sx, this.height(camX,camZ) + chaseHeight + sy, camZ);
       this.camera.lookAt(u.x - Math.sin(yaw) * 20, this.height(u.x-Math.sin(yaw)*20,u.z-Math.cos(yaw)*20)+2.2, u.z - Math.cos(yaw) * 20);
       this.camTargetX = u.x;
@@ -2782,6 +2839,17 @@ class DefiladeArmorGame {
         hpBar.className = `uc-hp-fill${hpPct <= 28 ? ' danger' : hpPct <= 55 ? ' warn' : ''}`;
       }
       if (stEl) stEl.textContent = tr(u.dead ? '已战损' : u.statusText);
+      if (stEl && u.cfg.swarm && !u.dead) {
+        const flying = this.flights.filter(f => f.shooter === u);
+        if (flying.length) {
+          const targets = new Set(flying.map(f => f.target).filter(Boolean)).size;
+          stEl.textContent = isEnglish
+            ? `${flying.length} UAV · ${targets} tgt`
+            : `${flying.length} 架 · ${targets} 目标`;
+        } else if (u.reloadTimer > 0 && u !== this.directUnit) {
+          stEl.textContent = (isEnglish ? 'Reload ' : '装填 ') + Math.ceil(u.reloadTimer) + 's';
+        }
+      }
       if (hptEl) hptEl.textContent = `${u.hp}`;
       if (ammoEl) ammoEl.textContent = u.ammoType;
     });
@@ -2831,6 +2899,7 @@ class DefiladeArmorGame {
         this._updateAllies(dt);
         this._updateEnemies(dt);
         this._updateProjectiles(dt);
+        this._updateFlights(dt);
         this.airstrike?.update(dt);
         this.vfx.update(dt);
         this._onBuildingsCollapsed(this.world?.update(dt));

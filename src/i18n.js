@@ -1,4 +1,12 @@
 const english = {
+  "蜂群二号投放车": "Swarm II",
+  "八机蜂群 · 多目标追踪": "8 drones · Multi-target",
+  "蜂群二号 / 固定翼无人机": "Swarm II / Fixed-wing drones",
+  "每轮投放八架无人机，优先分散追踪不同敌车，俯冲命中后爆炸。右键指定首个目标，或按 F5 接管后按空格投放。装填时注意隐蔽。": "Eight drones split up, follow moving vehicles and explode on contact. Right-click to pick the first target, or press Space in direct control. Take cover while reloading.",
+  "蜂群投放": "Launch swarm",
+  "蜂群分击": "Swarm attack",
+  "投放车仅使用无人机": "Swarm II carries drones only",
+  "加载蜂群无人机": "Loading drones",
   "海马斯 M142": "M142 HIMARS",
   "轮式火箭炮 · 六发齐射": "Six-rocket salvo",
   "HIMARS / 六联装高爆火箭": "HIMARS / Six HE rockets",

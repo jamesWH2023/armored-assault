@@ -32,6 +32,16 @@ The unit cards show your actual number keys after deployment. Restarting keeps y
 | --- | --- |
 | ![M142 HIMARS model](screenshots/himars.png) | ![HIMARS in free practice](screenshots/himars-game.png) |
 
+### Swarm II
+
+Open the game with `?vehicle=swarm` for solo practice, or swap any vehicle for **Swarm II**. The carrier can launch automatically. Right-click an enemy to choose the first target, or take direct control with **F5** and press **Space**. The unit card counts active drones and distinct targets. Drones follow their assigned game pieces, explode once on contact, and switch to another surviving member of the original group if their target disappears.
+
+The original truck and flying wing are stylized game models. The cab, spare tire, camouflage and square pod faces reference [Airshow China 2024 photos](https://www.ithome.com/0/810/819.htm). Rebuild both with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_swarm.py`.
+
+| Carrier and flying wings | Swarm deployed in free practice |
+| --- | --- |
+| ![Swarm II carrier and flying wings](screenshots/swarm.png) | ![Eight drones pursuing three targets](screenshots/swarm-game.png) |
+
 ## Your first match
 
 Start with **Free practice** to try the controls and test how the vehicles handle. With the default lineup, select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
@@ -49,6 +59,7 @@ Buildings can be destroyed. Right-click a building to order high-explosive fire,
 | 3 | 6×6 assault vehicle | Fast flanking moves and three-round bursts |
 | 4 | 8×8 infantry fighting vehicle | Mobile support with a rapid-fire turret |
 | 5 | 120 mm self-propelled mortar | Indirect fire over ridges and buildings |
+| Optional | Swarm II drone carrier | Eight single-use drones spread across moving vehicles |
 | Optional | M142 HIMARS | Six HE rockets per salvo, light armor and a long reload |
 
 Append `?vehicle=himars` to the game URL for a solo free-practice lineup. To add HIMARS to the default platoon, remove one vehicle with **−** and press **+** on the M142 row. It uses HE rockets only, including in mixed selections. Rebuild the original model with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_himars.py` (Blender 5.1).
