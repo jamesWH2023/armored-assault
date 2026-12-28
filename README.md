@@ -24,9 +24,13 @@ Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. 
 
 ## Build your platoon
 
-Use **−** and **+** to choose between one and five vehicles in total. You can take several of the same type. Start with **Clear** to build from scratch or **Reset** to restore one of each. Select a vehicle name to inspect its stats.
+Use **−** and **+** to choose between one and five vehicles in total. You can take several of the same type. Start with **Clear** to build from scratch or **Reset** to restore the original five vehicles. Select a vehicle name to inspect its stats.
 
 The unit cards show your actual number keys after deployment. Restarting keeps your lineup. Reinforcements replace a lost vehicle of the same type.
+
+| M142 HIMARS · raised pod | Free practice · direct control |
+| --- | --- |
+| ![M142 HIMARS model](screenshots/himars.png) | ![HIMARS in free practice](screenshots/himars-game.png) |
 
 ## Your first match
 
@@ -45,6 +49,9 @@ Buildings can be destroyed. Right-click a building to order high-explosive fire,
 | 3 | 6×6 assault vehicle | Fast flanking moves and three-round bursts |
 | 4 | 8×8 infantry fighting vehicle | Mobile support with a rapid-fire turret |
 | 5 | 120 mm self-propelled mortar | Indirect fire over ridges and buildings |
+| Optional | M142 HIMARS | Six HE rockets per salvo, light armor and a long reload |
+
+Append `?vehicle=himars` to the game URL for a solo free-practice lineup. To add HIMARS to the default platoon, remove one vehicle with **−** and press **+** on the M142 row. It uses HE rockets only, including in mixed selections. Rebuild the original model with `blender -b --factory-startup --python-exit-code 1 -P scripts/build_himars.py` (Blender 5.1).
 
 Terrain affects both movement and visibility. Vehicles slow down on climbs, gain speed on descents and lean across slopes. A ridge can block direct fire. In the Irpin Valley, a road bridge and a pontoon bridge provide two routes across the river. The game generates terrain elevations procedurally.
 
@@ -89,4 +96,4 @@ Open [localhost:8080](http://localhost:8080/). The game uses Three.js and Vite, 
 | `npm run build` | Build the production version in `dist/` |
 | `npm run preview` | Serve the production build after stopping the development server |
 | `npm run desktop` | Launch the built game in a dedicated Chrome or Edge window on Windows |
-| `node --test scripts/terrain.test.mjs` | Check terrain geometry, vehicle handling and line of sight |
+| `node --test scripts/*.test.mjs` | Check terrain geometry, vehicle handling and line of sight |

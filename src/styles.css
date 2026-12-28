@@ -715,7 +715,7 @@ body.platform-mobile .mobile-only {
 .roster button:disabled { opacity: .37; cursor: default; }
 .roster button:not(:disabled):hover { border-color: #86efac; }
 .roster-note { color: #cbd5e1; font-size: 11px; line-height: 1.4; }
-.veh-grid { display: grid; flex: 1; gap: 6px; grid-template-rows: repeat(5, 1fr); }
+.veh-grid { display: grid; flex: 1; gap: 6px; grid-auto-rows: 1fr; }
 .veh-card {
   gap: 6px;
   padding-right: 10px;

@@ -1,4 +1,11 @@
 const english = {
+  "海马斯 M142": "M142 HIMARS",
+  "轮式火箭炮 · 六发齐射": "Six-rocket salvo",
+  "HIMARS / 六联装高爆火箭": "HIMARS / Six HE rockets",
+  "六轮机动火箭炮，连续发射六枚高爆火箭覆盖一片区域。装甲薄，装填慢，适合在掩体后提供远程支援。": "A mobile six-wheel launcher. Fires six HE rockets over cover in a wide pattern. Light armor and a long reload make it vulnerable up close.",
+  "火箭齐射": "Rocket salvo",
+  "高爆火箭": "HE rockets",
+  "海马斯仅使用高爆火箭": "HIMARS uses HE rockets only",
   "同安家园 · 装甲突击 (Defilade 战术指挥版)": "Armored Assault · Defilade RTS",
   "战术暂停 · 可自由移动视角并下达行军 / 集火 / 朝向指令": "Tactical pause · Move the camera and issue orders",
   "按 Space 恢复战斗": "Resume (Space)",
