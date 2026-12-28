@@ -6,18 +6,34 @@ function smooth(t) {
   return t * t * (3 - 2 * t);
 }
 
-// Game elevations in metres. Keep the river channels and bridge approaches level.
-export function makeHeight(kyiv) {
+// Game elevations in metres. Keep the river channels, bridge approaches and Freedom Square level.
+export function makeHeight(mode) {
+  const profile = typeof mode === 'string' ? mode : (mode ? 'kyiv' : 'tongan');
   const samples = new Float32Array(SIZE * SIZE);
   for (let j = -N; j <= N; j++) for (let i = -N; i <= N; i++) {
     const x = i * STEP, z = j * STEP;
-    const shore = kyiv ? (Math.abs(x - 132) - 44) / 83 : (x + z + 218) / 145;
-    const fade = smooth(shore) * smooth((512 - Math.max(Math.abs(x), Math.abs(z))) / 108);
-    const relief = kyiv
-      ? 9 + 5.6 * Math.sin(x / 46 + z / 78) + 3.6 * Math.cos(z / 35 - x / 85)
-          + 1.5 * Math.sin((x + z) / 27)
-      : 5 + 3.4 * Math.sin(x / 49 - z / 84) + 2.1 * Math.cos(z / 43 + x / 92)
-          + 1.1 * Math.sin((x + z) / 26);
+    let fade = 0;
+    let relief = 0;
+    if (profile === 'kharkiv') {
+      const riverBand = (Math.abs(x - 160) - 34) / 56;
+      const sqDist = Math.max(Math.hypot(x + 108, z) - 72, -1);
+      const espDist = Math.hypot(Math.max(0, Math.abs(x + 8) - 104), Math.max(0, Math.abs(z) - 36));
+      const flatSquare = smooth(Math.min(sqDist < 0 ? 0 : sqDist, espDist) / 52);
+      const border = smooth((512 - Math.max(Math.abs(x), Math.abs(z))) / 108);
+      fade = smooth(riverBand) * flatSquare * border;
+      relief = 6.5 + 3.8 * Math.sin(x / 52 - z / 74) + 2.6 * Math.cos(z / 42 + x / 88)
+        + 1.1 * Math.sin((x - z) / 31);
+    } else if (profile === 'kyiv') {
+      const shore = (Math.abs(x - 132) - 44) / 83;
+      fade = smooth(shore) * smooth((512 - Math.max(Math.abs(x), Math.abs(z))) / 108);
+      relief = 9 + 5.6 * Math.sin(x / 46 + z / 78) + 3.6 * Math.cos(z / 35 - x / 85)
+        + 1.5 * Math.sin((x + z) / 27);
+    } else {
+      const shore = (x + z + 218) / 145;
+      fade = smooth(shore) * smooth((512 - Math.max(Math.abs(x), Math.abs(z))) / 108);
+      relief = 5 + 3.4 * Math.sin(x / 49 - z / 84) + 2.1 * Math.cos(z / 43 + x / 92)
+        + 1.1 * Math.sin((x + z) / 26);
+    }
     samples[(j + N) * SIZE + i + N] = relief * fade;
   }
   return (x, z) => {
@@ -83,7 +99,8 @@ function drape(geo, height) {
 }
 
 export function shapeMap(scene, data) {
-  const height = makeHeight(!!data.riverBarrier);
+  const profile = data.terrainProfile || !!data.riverBarrier;
+  const height = makeHeight(profile);
   const blocks = data.obbs.map(b => ({...b, c: Math.cos(b.angle), s: Math.sin(b.angle), base: height(b.cx,b.cz)}));
   // Spatial buckets keep the facade/window lookup local even on dense city blocks.
   const buckets = new Map();
@@ -100,7 +117,7 @@ export function shapeMap(scene, data) {
     if (!obj.isMesh) return;
     const geo = obj.geometry;
     if (!obj.parent.name.includes('Buildings') || obj.material.name === 'Paving') {
-      if (['RiverWater', 'SandBank', 'PontoonWood'].includes(obj.material.name)) return;
+      if (['RiverWater', 'SandBank', 'PontoonWood', 'MonumentStone'].includes(obj.material.name)) return;
       obj.geometry = drape(geo, height);
       if (['Lawn','Meadow'].includes(obj.material.name)) {
         // Cool low ground and sun-dried crests help read the relief from above.

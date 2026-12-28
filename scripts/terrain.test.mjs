@@ -14,6 +14,13 @@ test('map relief and level bridge decks', () => {
     assert.ok(relief > (kyiv ? 16 : 10));
     if (kyiv) for (const z of [25,-130]) for (let x=104; x<=160; x++) assert.equal(Math.abs(h(x,z)),0);
   }
+  const kh = makeHeight('kharkiv');
+  const khSamples = [];
+  for (let x=-280; x<=280; x+=8) for (let z=-260; z<=260; z+=8) khSamples.push(kh(x,z));
+  assert.ok(Math.max(...khSamples) - Math.min(...khSamples) > 8);
+  // Freedom Square circular plaza and both Kharkiv River bridge decks stay level
+  for (let x=-140; x<=40; x+=8) assert.equal(Math.abs(kh(x,0)), 0);
+  for (const z of [0, -141]) for (let x=140; x<=182; x+=4) assert.equal(Math.abs(kh(x,z)), 0);
 });
 
 test('draped road triangles agree with the physics surface', () => {

@@ -766,7 +766,7 @@ body.platform-mobile .mobile-only {
 .spec-track { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .spec-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f59e0b, #fbbf24); }
 
-.map-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.map-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .map-btn {
   display: flex;
   flex-direction: column;

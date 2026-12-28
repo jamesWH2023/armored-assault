@@ -87,6 +87,24 @@ export class Minimap {
     };
 
     drawPoly(worldData.roads.river, '#1d5d73', 12);
+    for (const [px, pz, pw, pd] of worldData.roads.plaza || []) {
+      const [mx, my] = this.worldToMap(px, pz);
+      const sw = (pw / (this.bounds.maxX - this.bounds.minX)) * w;
+      const sh = (pd / (this.bounds.maxZ - this.bounds.minZ)) * h;
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.32)';
+      ctx.fillRect(mx, my, sw, sh);
+    }
+    for (const [rx, rz, rr] of worldData.roads.roundabouts || []) {
+      const [mx, my] = this.worldToMap(rx, rz);
+      const rad = (rr / (this.bounds.maxX - this.bounds.minX)) * w;
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.24)';
+      ctx.beginPath();
+      ctx.arc(mx, my, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     for (const lane of worldData.roads.lanes || []) {
       drawPoly(lane, 'rgba(148, 163, 184, 0.25)', 2);
     }

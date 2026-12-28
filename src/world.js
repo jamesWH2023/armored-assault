@@ -145,7 +145,7 @@ function rayHitsObb(ray, b) {
  * - Road waypoints for enemy AI navigation & safe spawning
  */
 export class GameWorld {
-  constructor(scene, worldData, castTreeShadows = true, height = makeHeight(!!worldData.riverBarrier), mapScene = null) {
+  constructor(scene, worldData, castTreeShadows = true, height = makeHeight(worldData.terrainProfile || !!worldData.riverBarrier), mapScene = null) {
     this.height = height;
     this.scene = scene;
     this.data = worldData;
