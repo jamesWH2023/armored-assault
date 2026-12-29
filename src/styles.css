@@ -775,7 +775,6 @@ body.platform-mobile .mobile-only {
 .spec-track { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .spec-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f59e0b, #fbbf24); }
 
-.map-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .map-btn {
   display: flex;
   flex-direction: column;
@@ -792,7 +791,7 @@ body.platform-mobile .mobile-only {
 .map-btn span { font-size: 10px; color: #94a3b8; }
 .map-btn.active { border-color: #f59e0b; background: rgba(245, 158, 11, 0.18); color: #fef3c7; }
 
-.mode-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.map-row, .mode-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .mode-btn {
   display: flex;
   flex-direction: column;
@@ -1006,4 +1005,35 @@ html:lang(en) .rts-hint-strip { white-space: normal; text-align: center; line-he
   .roster .veh-info { padding: 3px 8px; }
   .veh-card-role { display: none; }
   .veh-grid { grid-auto-rows: minmax(32px, 1fr); }
+}
+
+.map-btn, .mode-btn { text-align: left; overflow-wrap: anywhere; }
+.mode-btn[data-mode="campaign"].active, .map-btn.active[data-mission] {
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, .16);
+}
+.map-btn[data-mission] span { display: none; }
+.map-btn[data-mission]::after { content: attr(data-mission); color: #fcd34d; font-size: 11px; }
+.modal-card.victory { border-color: #4ade80; }
+.victory .modal-kicker, .victory .modal-title { color: #86efac; }
+@media (max-width: 950px) {
+  .map-row, .mode-row { gap: 4px; }
+  .map-btn, .mode-btn { padding: 5px 6px; }
+  .map-btn strong, .mode-btn strong { font-size: 12px; }
+  .map-btn:not([data-mission]) span, .mode-btn:not([data-mode="campaign"]) span { display: none; }
+  .mode-btn { justify-content: center; }
+}
+
+#campaign-brief {
+  padding: 10px 12px;
+  border-left: 3px solid #fbbf24;
+  background: #fbbf2410;
+  border-radius: 3px 9px 9px 3px;
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+#campaign-brief strong { display: block; color: #fcd34d; margin-bottom: 3px; }
+@media (max-height: 530px) {
+  #campaign-brief { display: none; }
 }

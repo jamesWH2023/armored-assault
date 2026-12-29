@@ -62,6 +62,8 @@ The tracked chassis, front blade and swiveling crane draw on [Rheinmetall’s Be
 
 Start with **Free practice** to try the controls and test how the vehicles handle. With the default lineup, select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
 
+In [**Campaign**](https://jameswh2023.github.io/armored-assault/?mode=campaign), start on any map. Tong’an has five enemy vehicles, Kyiv has six and Kharkiv has seven. All enemies deploy at the start of the mission. Destroyed enemies never respawn. You have one friendly replacement per mission. Destroy all enemies with at least one survivor to win, then choose **Next mission** to deploy the same lineup at full strength on the next map. You can also replay a mission from the results screen.
+
 In **Wave defense**, fight successive groups of enemy vehicles. Press **Space** to pause the action while you inspect the terrain and issue orders. Clearing a wave restores some health to surviving vehicles and earns a reinforcement.
 
 Buildings can be destroyed. Right-click a building to order high-explosive fire, or hit it with mortar shells and airstrikes. Armor-piercing rounds chip structures more slowly. Once a building collapses, vehicles can drive through the rubble and direct fire can pass the former footprint. Restarting the match restores every building.

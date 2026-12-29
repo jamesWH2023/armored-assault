@@ -1,5 +1,6 @@
 import { initLanguage, isEnglish, t as tr } from './i18n.js';
 import './styles.css';
+import { missions, campaignOutcome, TONGAN_SPAWNS } from './campaign.js';
 import { repairDemoSpot, attachCrane, canReach, servicePlatoon, updateCrane, releaseCrane } from './repair.js';
 import { swarmRoster, launchFirefly, animateFirefly } from './swarm.js';
 import * as THREE from 'three';
@@ -36,7 +37,7 @@ class DefiladeArmorGame {
     document.body.classList.toggle('platform-mobile', !this.isDesktop);
 
     this.state = 'loading'; // loading | garage | playing | modal
-    this.mode = 'wave';     // wave | free
+    this.mode = urlParams.get('mode') === 'campaign' ? 'campaign' : 'wave';
     this.selectedMapId = 'tongan';
     const demoVehicle = urlParams.get('vehicle');
     const demo = vehicleOrder.includes(demoVehicle);
@@ -304,14 +305,7 @@ class DefiladeArmorGame {
     document.querySelectorAll('.map-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.sound.unlock();
-        const mid = btn.dataset.map;
-        if (mid === this.selectedMapId) return;
-        this.selectedMapId = mid;
-        document.querySelectorAll('.map-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        if (this.mapCache.has(mid)) {
-          this._activateMap(mid);
-          if (this.state === 'garage') this._buildGarageShowcase();
-        }
+        this._selectMap(btn.dataset.map);
       });
     });
 
@@ -321,6 +315,7 @@ class DefiladeArmorGame {
         this.sound.unlock();
         this.mode = btn.dataset.mode;
         document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        this._updateRoster();
       });
     });
 
@@ -373,10 +368,29 @@ class DefiladeArmorGame {
 
     this.el.modalPrimary.addEventListener('click', () => {
       if (this._modalType === 'paused') this._resumeFromModal();
-      else this._startMatch();
+      else if (this._modalType === 'victory') {
+        const next = missions[this.missionIndex + 1];
+        if (!next) return this._returnToGarage();
+        this._selectMap(next.map);
+        this._startMatch();
+      } else this._startMatch();
     });
     this.el.modalRestart.addEventListener('click', () => this._startMatch());
     this.el.modalGarage.addEventListener('click', () => this._returnToGarage());
+  }
+
+  get missionIndex() {
+    return missions.findIndex(m => m.map === this.selectedMapId);
+  }
+
+  _selectMap(mapId) {
+    if (mapId === this.selectedMapId) return;
+    this.selectedMapId = mapId;
+    for (const btn of document.querySelectorAll('.map-btn')) {
+      btn.classList.toggle('active', btn.dataset.map === mapId);
+    }
+    if (this.mapCache.has(mapId)) this._activateMap(mapId);
+    if (this.state === 'garage') this._updateRoster();
   }
 
   _initInput() {
@@ -562,7 +576,7 @@ class DefiladeArmorGame {
     this.el.cmdTouchT.textContent = tr(this.input.touchCommandMode ? '指令模式' : '点选模式');
     if (this.state !== 'modal') return;
     this._renderModal(this._modalType);
-    this.el.hudModeLabel.textContent = tr(this.mode === 'wave' ? '波次' : '演练');
+    this._updateModeHud();
     this.el.btnTacPause.textContent = tr(this.tacticalPaused ? '▶ 恢复' : '⏸ 暂停');
     this.el.cmdDirectT.textContent = tr(this.directUnit ? '返回指挥' : '接管驾驶');
     for (const unit of [...this.allies, ...this.enemies]) {
@@ -629,10 +643,24 @@ class DefiladeArmorGame {
     document.getElementById('roster-note').textContent = tr(n === MAX_PLATOON
       ? '编队已满，先减少一辆即可更换车型。' : '可重复选择同种载具，总计最多 5 辆。');
     this._renderBriefSpecs();
+    document.getElementById('campaign-brief').classList.toggle('hidden', this.mode !== 'campaign');
+    for (const btn of document.querySelectorAll('.map-btn')) {
+      if (this.mode !== 'campaign') {
+        delete btn.dataset.mission;
+        btn.removeAttribute('aria-label');
+        continue;
+      }
+      const i = missions.findIndex(m => m.map === btn.dataset.map);
+      const count = missions[i].enemies.length;
+      btn.dataset.mission = isEnglish ? `Mission ${i + 1} · ${count} foes` : `第 ${i + 1} 关 · 敌军 ${count} 辆`;
+      btn.setAttribute('aria-label', btn.querySelector('strong').textContent + ' · ' + btn.dataset.mission);
+    }
     if (this.state === 'loading') return;
     this.el.startBtn.disabled = n < 1 || n > MAX_PLATOON;
     this.el.startBtn.textContent = n === 0 ? tr('请至少选择 1 辆载具')
-      : isEnglish ? `Deploy ${n} vehicle${n === 1 ? '' : 's'}` : `部署 ${n} 辆载具 · 进入战场`;
+      : this.mode === 'campaign'
+        ? (isEnglish ? `Start mission ${this.missionIndex + 1} · Deploy ${n}` : `开始第 ${this.missionIndex + 1} 关 · 部署 ${n} 辆载具`)
+        : isEnglish ? `Deploy ${n} vehicle${n === 1 ? '' : 's'}` : `部署 ${n} 辆载具 · 进入战场`;
     if (rebuild && this.state === 'garage') this._buildGarageShowcase();
   }
 
@@ -1052,6 +1080,12 @@ class DefiladeArmorGame {
     return unit;
   }
 
+  _updateModeHud() {
+    this.el.hudModeLabel.textContent = tr({ wave: '波次', campaign: '战役', free: '演练' }[this.mode]);
+    this.el.hudWave.textContent = this.mode === 'campaign'
+      ? `${this.missionIndex + 1}/${missions.length}` : this.mode === 'wave' ? String(this.wave) : tr('自由');
+  }
+
   _startMatch() {
     if (this.state === 'loading' || !this._rosterSize() || this._rosterSize() > MAX_PLATOON) return;
     this._clearEntities();
@@ -1088,7 +1122,7 @@ class DefiladeArmorGame {
     this.destructCount = 0;
     this.waveClearTimer = 0;
     this.repairCooldown = 0;
-    this.reinforceCharges = 0;
+    this.reinforceCharges = this.mode === 'campaign' ? 1 : 0;
     this.smokeClouds = [];
     this.tacticalPaused = false;
     this.attackMoveArmed = false;
@@ -1110,7 +1144,7 @@ class DefiladeArmorGame {
     this.el.cmdAirstrike.classList.remove('active');
     this.el.cmdAttackMove.classList.remove('active');
     this.canvas.classList.remove('attack-cursor');
-    this.el.hudModeLabel.textContent = this.mode === 'wave' ? tr('波次') : tr('演练');
+    this._updateModeHud();
 
     this._buildPlatoonCards();
     this._syncSelectionVisuals();
@@ -1118,8 +1152,18 @@ class DefiladeArmorGame {
 
     if (this.mode === 'wave') {
       this._spawnWave(1);
+    } else if (this.mode === 'campaign') {
+      const mission = missions[this.missionIndex];
+      const slots = this.world.data.enemySpawns || TONGAN_SPAWNS;
+      const lead = this.allies[0];
+      for (const [id, slot] of mission.enemies) {
+        const [x, z] = slots[slot];
+        this._spawnEnemy(id, x, z, Math.atan2(x - lead.x, z - lead.z));
+      }
+      this._toast(isEnglish
+        ? `${tr(mission.title)} · Destroy all ${this.enemies.length} enemies · No respawns`
+        : `${mission.title} · 全歼 ${this.enemies.length} 辆敌车 · 敌军不刷新`);
     } else {
-      this.el.hudWave.textContent = tr('自由');
       const mapTitle = this.selectedMapId === 'kharkiv'
         ? '哈尔科夫 · 自由广场'
         : this.selectedMapId === 'kyiv'
@@ -1660,11 +1704,11 @@ class DefiladeArmorGame {
       this._toast('编队无战损，无需增援');
       return;
     }
-    if (this.mode === 'wave' && this.reinforceCharges <= 0) {
-      this._toast('击破当前敌军波次后将获得 1 次装甲增援额度');
+    if (this.mode !== 'free' && this.reinforceCharges <= 0) {
+      this._toast(this.mode === 'campaign' ? '本关增援已用完' : '击破当前敌军波次后将获得 1 次装甲增援额度');
       return;
     }
-    if (this.mode === 'wave') this.reinforceCharges--;
+    if (this.mode !== 'free') this.reinforceCharges--;
 
     // Respawn on map entry road
     this._removeVehicle(deadSlot);
@@ -1731,17 +1775,7 @@ class DefiladeArmorGame {
           ? ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm']
           : ['mbt', 'mbt', 'ifv', 'spm', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['spm'] : [])];
 
-    const candidates = this.world?.data?.enemySpawns || [
-      [-18, 248],
-      [-76, 286],
-      [-136, 322],
-      [226, 114],
-      [304, 78],
-      [346, -18],
-      [54, 102],
-      [-42, 154],
-      [-114, 158],
-    ];
+    const candidates = this.world.data.enemySpawns || TONGAN_SPAWNS;
 
     const alliesCenter = {
       x: this.allies.reduce((s, u) => s + u.x, 0) / Math.max(1, this.allies.length),
@@ -2120,9 +2154,10 @@ class DefiladeArmorGame {
       } else {
         this._toast(isEnglish ? `Lost our ${tr(target.cfg.name)}` : `警报：我方 ${target.cfg.name} 被击毁！`, 'kill');
         this._syncSelectionVisuals();
-        if (this.allies.every((a) => a.dead)) {
+        if (this.mode !== 'campaign' && this.allies.every((a) => a.dead)) {
+          const platoon = this.allies;
           setTimeout(() => {
-            if (this.state === 'playing') this._openModal('gameover');
+            if (this.state === 'playing' && this.allies === platoon && platoon.every(a => a.dead)) this._openModal('gameover');
           }, 1100);
         }
       }
@@ -2156,14 +2191,35 @@ class DefiladeArmorGame {
   }
 
   _renderModal(type) {
-    if (type === 'paused') {
+    const campaign = this.mode === 'campaign';
+    const victory = type === 'victory';
+    const next = missions[this.missionIndex + 1];
+    this.el.modal.querySelector('.modal-card').classList.toggle('victory', victory);
+    this.el.modalRestart.classList.toggle('hidden', type === 'gameover');
+    this.el.modalGarage.classList.toggle('hidden', victory && !next);
+    this.el.modalRestart.textContent = tr(campaign ? '重玩本关' : '重新部署');
+    if (victory) {
+      this.el.modalKicker.textContent = tr(missions[this.missionIndex].title);
+      this.el.modalTitle.textContent = tr(next ? '本关胜利' : '战役胜利');
+      this.el.modalPrimary.textContent = next
+        ? `${tr('下一关')} · ${tr(next.title)}` : tr('返回简报大厅');
+    } else if (type === 'paused') {
       this.el.modalKicker.textContent = 'COMMAND MENU';
       this.el.modalTitle.textContent = tr('战术指挥暂停');
       this.el.modalPrimary.textContent = tr('继续指挥');
     } else {
       this.el.modalKicker.textContent = 'PLATOON LOST';
       this.el.modalTitle.textContent = tr('我方编队全员战损');
-      this.el.modalPrimary.textContent = tr('重新部署编队');
+      this.el.modalPrimary.textContent = tr(campaign ? '重玩本关' : '重新部署编队');
+    }
+    if (campaign) {
+      const alive = this.allies.filter(a => !a.dead).length;
+      this.el.modalStats.innerHTML = `
+        <div class="modal-stat-box"><strong>${this.missionIndex + 1}/${missions.length}</strong><span>${tr('战役')}</span></div>
+        <div class="modal-stat-box"><strong>${this.kills}/${missions[this.missionIndex].enemies.length}</strong><span>${tr('击毁敌军')}</span></div>
+        <div class="modal-stat-box"><strong>${alive}/${this.allies.length}</strong><span>${tr('我方幸存')}</span></div>
+      `;
+      return;
     }
     this.el.modalStats.innerHTML = `
       <div class="modal-stat-box"><strong>${this.mode === 'wave' ? this.wave : tr('自由')}</strong><span>${tr('当前波次')}</span></div>
@@ -2191,7 +2247,7 @@ class DefiladeArmorGame {
     this.el.tpBanner.classList.add('hidden');
     this.el.directReticle.classList.add('hidden');
     this.el.garage.classList.remove('hidden');
-    this._buildGarageShowcase();
+    this._updateRoster();
   }
 
   _findBestEnemyFor(unit, maxRange = 148) {
@@ -3019,7 +3075,7 @@ class DefiladeArmorGame {
   _updateHudFrame() {
     const aliveAllies = this.allies.filter((u) => !u.dead).length;
     const aliveEnemies = this.enemies.filter((e) => !e.dead).length;
-    this.el.hudWave.textContent = this.mode === 'wave' ? String(this.wave) : tr('自由');
+    if (this.mode === 'wave') this.el.hudWave.textContent = String(this.wave);
     this.el.hudAllies.textContent = String(aliveAllies);
     this.el.hudEnemies.textContent = String(aliveEnemies);
     this.el.hudKills.textContent = String(this.kills);
@@ -3098,8 +3154,8 @@ class DefiladeArmorGame {
     }
 
     const hasDead = this.allies.some((u) => u.dead);
-    this.el.btnReinforce.disabled = !hasDead || (this.mode === 'wave' && this.reinforceCharges <= 0);
-    this.el.btnReinforce.textContent = this.mode === 'wave'
+    this.el.btnReinforce.disabled = !hasDead || (this.mode !== 'free' && this.reinforceCharges <= 0);
+    this.el.btnReinforce.textContent = this.mode !== 'free'
       ? `${tr('呼叫增援')} (${this.reinforceCharges})` : tr('重新补员');
 
     this.minimap.render({
@@ -3129,6 +3185,11 @@ class DefiladeArmorGame {
         this.airstrike?.update(dt);
         this.vfx.update(dt);
         this._onBuildingsCollapsed(this.world?.update(dt));
+        // Resolve after all damage in this frame, including airstrikes and drones.
+        if (this.mode === 'campaign') {
+          const result = campaignOutcome(this.allies, this.enemies);
+          if (result) this._openModal(result);
+        }
       }
       this._updateCamera(dt);
       this._updateTacticalVisuals(dt);
