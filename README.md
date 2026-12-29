@@ -6,21 +6,21 @@ Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. 
 
 **Language** — Choose **English** in the briefing room or open the **☰** menu during a match. You can switch between English and Simplified Chinese without restarting. The game remembers your choice when browser storage is available.
 
-## Screenshots
+## City maps
 
-| Briefing room & custom platoon | Wuhan · Tong'an Jiayuan |
+[Start the campaign in Donetsk](https://jameswh2023.github.io/armored-assault/?mode=campaign). Theatre Square links a boulevard, a riverside district and factory streets across two bridges. Its fictional layout is designed for play. The theatre colonnade and the hotel dome draw on [Donetsk opera house photographs](https://commons.wikimedia.org/wiki/Category:Opera_Theatre_in_Donetsk) and [Donbass Palace reference photos](https://framex.ua/wp-content/uploads/2024/10/framex-object-catalog.pdf#page=61).
+
+![Theatre Square and the riverside district in the game](screenshots/donetsk.jpg)
+
+| Opera house | Domed hotel |
 | --- | --- |
-| ![Briefing room and custom platoon builder](screenshots/briefing-room.png) | ![Tong'an Jiayuan tactical command view](screenshots/tongan-overview.png) |
+| ![Arched windows and columns](screenshots/opera.jpg) | ![Hotel and copper dome](screenshots/hotel.jpg) |
+| **Kyiv** · Irpin Valley | **Kharkiv** · Freedom Square |
+| ![Residential blocks](screenshots/kyiv.jpg) | ![Civic buildings](screenshots/kharkiv.jpg) |
+| **Briefing room** | **Campaign start** |
+| ![Platoon builder and mission selector](screenshots/briefing-room.png) | ![Starting formation](screenshots/donetsk-start.png) |
 
-| Kyiv · Irpin Valley crossing | Exposed interior after breach |
-| --- | --- |
-| ![Irpin Valley bridge crossing under fire](screenshots/kyiv-valley.png) | ![Damaged apartment revealing interior slabs and columns with windows removed](screenshots/building-interior-damage.png) |
-
-| Collapsed high-rise foundation & core | Collapsed cottage & depot ruins |
-| --- | --- |
-| ![Destroyed residential building leaving stepped foundation, grade beams, jagged walls and rebar](screenshots/building-ruins-tongan.png) | ![Destroyed cottage leaving brick walls, chimney and fallen charred rafters](screenshots/building-ruins-cottage.png) |
-
-![Destroyed warehouse leaving concrete slab, knee-walls, steel columns and fallen roof girders](screenshots/building-ruins-depot.png)
+The three maps use 116 destructible buildings. The engine builds their walls, windows, roof structures and trim in three shared mesh batches from the map footprints. Each triangle tracks its building for localized breaches and collapse. The shared material atlas is generated locally in `src/masonry.js`. To regenerate the Donetsk landscape and map data, run `blender -b --factory-startup --python-exit-code 1 -P scripts/build_donetsk.py`.
 
 ## Build your platoon
 
@@ -62,7 +62,7 @@ The tracked chassis, front blade and swiveling crane draw on [Rheinmetall’s Be
 
 Start with **Free practice** to try the controls and test how the vehicles handle. With the default lineup, select the tank, right-click a destination, and drag to set the direction its front armor will face when it arrives. The green route shows how it will navigate around obstacles.
 
-In [**Campaign**](https://jameswh2023.github.io/armored-assault/?mode=campaign), start on any map. Tong’an has five enemy vehicles, Kyiv has six and Kharkiv has seven. All enemies deploy at the start of the mission. Destroyed enemies never respawn. You have one friendly replacement per mission. Destroy all enemies with at least one survivor to win, then choose **Next mission** to deploy the same lineup at full strength on the next map. You can also replay a mission from the results screen.
+In [**Campaign**](https://jameswh2023.github.io/armored-assault/?mode=campaign), start on any map. Donetsk has five enemy vehicles, Kyiv has six and Kharkiv has seven. All enemies deploy at the start of the mission. Destroyed enemies never respawn. You have one friendly replacement per mission. Destroy all enemies with at least one survivor to win, then choose **Next mission** to deploy the same lineup at full strength on the next map. You can also replay a mission from the results screen.
 
 In **Wave defense**, fight successive groups of enemy vehicles. Press **Space** to pause the action while you inspect the terrain and issue orders. Clearing a wave restores some health to surviving vehicles and earns a reinforcement.
 

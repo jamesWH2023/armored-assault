@@ -1,5 +1,5 @@
 /**
- * Standalone Windows Desktop Launcher for 同安家园 · 装甲突击
+ * Standalone Windows Desktop Launcher for 顿涅茨克 · 装甲突击
  * Serves the built local dist/ folder offline on a free loopback port and opens
  * a dedicated frameless Chromium app window (Edge or Chrome --app mode).
  * Automatically shuts down cleanly when the game window is closed.

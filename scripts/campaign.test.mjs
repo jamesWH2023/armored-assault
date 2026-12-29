@@ -1,19 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { campaignOutcome, missions, TONGAN_SPAWNS } from '../src/campaign.js';
+import { campaignOutcome, missions } from '../src/campaign.js';
 import { GameWorld } from '../src/world.js';
 import { VEHICLES } from '../src/vehicles.js';
 
 for (const mission of missions) {
   test('campaign has distinct, unobstructed enemy positions on ' + mission.map, () => {
-    const file = mission.map === 'tongan' ? 'data' : mission.map;
+    const file = mission.map;
     const data = JSON.parse(readFileSync(new URL('../public/assets/world_' + file + '.json', import.meta.url)));
     const world = Object.assign(Object.create(GameWorld.prototype), {
       data, bounds: data.bounds || { minX: -260, maxX: 390, minZ: -300, maxZ: 340 },
       obbs: data.obbs.map(b => ({ ...b, cos: Math.cos(b.angle), sin: Math.sin(b.angle) })),
     });
-    const points = data.enemySpawns || TONGAN_SPAWNS;
+    const points = data.enemySpawns;
     const used = [];
     for (const [id, slot] of mission.enemies) {
       const cfg = VEHICLES.find(v => v.id === id);
@@ -28,7 +28,7 @@ for (const mission of missions) {
 
 test('each map has one mission with a finite roster', () => {
   assert.deepEqual(missions.map(m => [m.map, m.enemies.length]), [
-    ['tongan', 5], ['kyiv', 6], ['kharkiv', 7],
+    ['donetsk', 5], ['kyiv', 6], ['kharkiv', 7],
   ]);
 });
 

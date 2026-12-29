@@ -8,13 +8,18 @@ function smooth(t) {
 
 // Game elevations in metres. Keep the river channels, bridge approaches and Freedom Square level.
 export function makeHeight(mode) {
-  const profile = typeof mode === 'string' ? mode : (mode ? 'kyiv' : 'tongan');
+  const profile = typeof mode === 'string' ? mode : (mode ? 'kyiv' : 'uplands');
   const samples = new Float32Array(SIZE * SIZE);
   for (let j = -N; j <= N; j++) for (let i = -N; i <= N; i++) {
     const x = i * STEP, z = j * STEP;
     let fade = 0;
     let relief = 0;
-    if (profile === 'kharkiv') {
+    if (profile === 'donetsk') {
+      const core = Math.max(Math.abs(x+30)-70, Math.abs(z)-95);
+      fade = smooth(core/95) * smooth((Math.abs(x-134)-34)/65)
+        * smooth((512-Math.max(Math.abs(x),Math.abs(z)))/108);
+      relief = 5.8 + 2.4*Math.sin(x/64 + z/81) + 2.2*Math.cos(z/57);
+    } else if (profile === 'kharkiv') {
       const riverBand = (Math.abs(x - 160) - 34) / 56;
       const sqDist = Math.max(Math.hypot(x + 108, z) - 72, -1);
       const espDist = Math.hypot(Math.max(0, Math.abs(x + 8) - 104), Math.max(0, Math.abs(z) - 36));

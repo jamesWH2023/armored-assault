@@ -1,9 +1,12 @@
+import { dressProp } from './masonry.js';
 import { seat, makeHeight } from './terrain.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildRealisticVegetation } from './foliage.js';
 
 function buildingLabel(b) {
+  if (b.style === 'opera') return '歌剧院';
+  if (b.style === 'hotel') return '穹顶酒店';
   if ((b.id || '').startsWith('depot')) return '仓储厂房';
   if (b.kind === 'retail') return b.h >= 10 ? '临街商铺楼' : '郊区民宅';
   return '住宅楼';
@@ -138,7 +141,7 @@ function rayHitsObb(ray, b) {
 }
 
 /**
- * Tong'an Jiayuan 3D World:
+ * City world:
  * - Instanced foliage (Avenue trees, Garden trees, Hedges in 4 tiny draw calls)
  * - Exact OBB building collision + sliding physics + ray-OBB line-of-sight
  * - Destructible map buildings plus urban props (gates, lamps, stalls, barricades)
@@ -203,27 +206,7 @@ export class GameWorld {
     this.scene.add(this.interiorGroup);
     this.collapseFinished = [];
 
-    // Use map-defined waypoints when available (Kyiv suburb), else Tong'an Jiayuan defaults
-    if (Array.isArray(worldData.waypoints) && worldData.waypoints.length > 0) {
-      this.waypoints = worldData.waypoints.map(([x, z]) => new THREE.Vector3(x, 0, z));
-    } else {
-      this.waypoints = [
-        new THREE.Vector3(127, 0, 164),   // SE Entrance junction on 后湖大道
-        new THREE.Vector3(76, 0, 194),    // Houhu Ave mid-east
-        new THREE.Vector3(12, 0, 232),    // Houhu Ave front of Retail strip
-        new THREE.Vector3(-60, 0, 276),   // Houhu Ave mid-west
-        new THREE.Vector3(-135, 0, 322),  // Houhu Ave west
-        new THREE.Vector3(215, 0, 118),   // Houhu Ave east
-        new THREE.Vector3(315, 0, 72),    // East crossroads
-        new THREE.Vector3(346, 0, -24),   // East avenue mid
-        new THREE.Vector3(368, 0, -110),  // East avenue north
-        new THREE.Vector3(78, 0, 92),     // Inside SE entrance lane
-        new THREE.Vector3(18, 0, 132),    // Inside south lane
-        new THREE.Vector3(-42, 0, 152),   // Inside courtyard plaza east
-        new THREE.Vector3(-118, 0, 158),  // South garden roundabout
-        new THREE.Vector3(-102, 0, 93),   // Fountain roundabout
-      ];
-    }
+    this.waypoints = worldData.waypoints.map(([x,z]) => new THREE.Vector3(x,0,z));
 
     this._buildInstancedFoliage();
     this.resetDestructibles();
@@ -295,7 +278,7 @@ export class GameWorld {
         const bx = vertex.x, by = vertex.y, bz = vertex.z;
         vertex.fromBufferAttribute(pos, ic).applyMatrix4(obj.matrixWorld);
         const cx = vertex.x, cy = vertex.y, cz = vertex.z;
-        triObb[t] = assignTriangleObb(ax, az, bx, bz, cx, cz, this.obbs);
+        triObb[t] = obj.userData.footprints?.[t] ?? assignTriangleObb(ax, az, bx, bz, cx, cz, this.obbs);
         triCx[t] = (ax + bx + cx) / 3;
         triCy[t] = (ay + by + cy) / 3;
         triCz[t] = (az + bz + cz) / 3;
@@ -468,7 +451,7 @@ export class GameWorld {
 
   _makeChunkFromTris(entries, material) {
     if (!entries.length) return null;
-    const positions = [];
+    const positions = [], colors = [], uvs = [];
     const normals = [];
     const vertex = new THREE.Vector3();
     const normal = new THREE.Vector3();
@@ -480,6 +463,9 @@ export class GameWorld {
       const index = part.originalIndex;
       for (let k = 0; k < 3; k++) {
         const vi = index[t * 3 + k];
+        const {color,uv} = geo.attributes;
+        if (color) colors.push(color.getX(vi),color.getY(vi),color.getZ(vi));
+        if (uv) uvs.push(uv.getX(vi),uv.getY(vi));
         vertex.fromBufferAttribute(pos, vi).applyMatrix4(part.mesh.matrixWorld);
         positions.push(vertex.x, vertex.y, vertex.z);
         cx += vertex.x; cy += vertex.y; cz += vertex.z; count++;
@@ -498,6 +484,8 @@ export class GameWorld {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    if (colors.length) geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    if (uvs.length) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     if (normals.length === positions.length) geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     else geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, material);
@@ -1541,7 +1529,14 @@ export class GameWorld {
       boom.position.set(0, 1.15, 0.5);
       const booth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.0), glassMat());
       booth.position.set(-2.5, 1.3, 0);
-      g.add(pL, pR, canopy, boom, booth);
+      dressProp(booth, 10);
+      dressProp(canopy, 7);
+      canopy.material.color.set(0x57666c);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.84, 2.25), concreteMat());
+      sill.position.set(-2.5, 0.42, 0);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.19, 2.44), slateMat());
+      roof.position.set(-2.5, 2.67, 0);
+      g.add(pL, pR, canopy, boom, booth, sill, roof);
       return g;
     };
 
@@ -1578,7 +1573,16 @@ export class GameWorld {
       const awning = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.35, 3.2), awningMat());
       awning.position.set(0, 3.65, 0.8);
       awning.rotation.x = 0.18;
-      g.add(wall, glass, awning);
+      dressProp(wall, 1);
+      wall.material.color.set(0xb8795f);
+      dressProp(glass, 10);
+      dressProp(awning, 5);
+      awning.material.color.set(0xa64430);
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(7.05, 0.95, 1.24), slateMat());
+      counter.position.set(0, 0.47, 0.38);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(7.25, 0.5, 1.35), concreteMat());
+      lintel.position.set(0, 3.05, 0.32);
+      g.add(wall, glass, awning, counter, lintel);
       return g;
     };
 
@@ -1588,6 +1592,8 @@ export class GameWorld {
       w.position.set(0, 0.95, 0);
       const cap = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.24, 0.95), concreteMat());
       cap.position.set(0, 1.98, 0);
+      dressProp(w, 1);
+      w.material.color.set(0xb97559);
       g.add(w, cap);
       return g;
     };
@@ -1610,130 +1616,10 @@ export class GameWorld {
       return;
     }
 
-    // Default Tong'an Jiayuan destructibles
-    const gateAngle = 0.56;
-    addProp({
-      id: 'se_gate',
-      name: '小区东南门道闸门楼',
-      x: 112,
-      z: 144,
-      radius: 5.5,
-      hp: 260,
-      ramMass: 18,
-      color: 0xb8b2a6,
-      sound: 'ramming_gate_collapse',
-      debrisCount: 18,
-      angle: gateAngle,
-      buildMesh: buildGateMesh,
-    });
-
-    // 2. Roadside Concrete & Steel Barricades along Houhu Avenue (后湖大道掩体路障)
-    const barricades = [
-      [94, 182, 0.54],
-      [54, 206, 0.54],
-      [14, 228, 0.54],
-      [-28, 254, 0.54],
-      [168, 140, 0.48],
-      [234, 108, 0.45],
-      [286, 84, 0.45],
-      [62, 114, -0.9],
-      [-64, 154, 0.2],
-    ];
-    barricades.forEach(([x, z, ang], i) => {
-      addProp({
-        id: `barricade_${i}`,
-        name: '混凝土路障与护栏',
-        x,
-        z,
-        radius: 3.1,
-        hp: 150,
-        ramMass: 15,
-        color: 0x9ca3af,
-        sound: 'building_hit_collapse',
-        debrisCount: 10,
-        angle: ang,
-        buildMesh: buildBarricadeMesh,
-      });
-    });
-
-    // 3. Urban Streetlamps along Houhu Avenue (可撞断路灯)
-    const lamps = [
-      [138, 168],
-      [88, 198],
-      [38, 226],
-      [-12, 256],
-      [-66, 288],
-      [194, 138],
-      [252, 110],
-      [310, 82],
-    ];
-    lamps.forEach(([x, z], i) => {
-      addProp({
-        id: `lamp_${i}`,
-        name: '城市路灯杆',
-        x,
-        z,
-        radius: 1.5,
-        hp: 55,
-        ramMass: 8,
-        color: 0x64748b,
-        sound: 'ramming_gate_collapse',
-        debrisCount: 6,
-        buildMesh: buildLampMesh,
-      });
-    });
-
-    // 4. Destructible Retail Storefront Canopies & Glass Pavilions (沿街商铺棚架与玻璃展亭)
-    const stalls = [
-      [82, 144, 0.54],
-      [48, 164, 0.54],
-      [10, 186, 0.54],
-      [-28, 208, 0.54],
-    ];
-    stalls.forEach(([x, z, ang], i) => {
-      addProp({
-        id: `retail_bay_${i}`,
-        name: '临街商铺雨棚与玻璃幕墙',
-        x,
-        z,
-        radius: 4.5,
-        hp: 220,
-        ramMass: 28,
-        color: 0xc87958,
-        sound: 'building_hit_collapse',
-        debrisCount: 16,
-        angle: ang,
-        buildMesh: buildRetailMesh,
-      });
-    });
-
-    // 5. Low Brick Courtyard Walls (小区红砖矮墙)
-    const walls = [
-      [102, 122, -0.5],
-      [34, 152, 0.52],
-      [-86, 178, 0.48],
-      [158, 120, 0.45],
-    ];
-    walls.forEach(([x, z, ang], i) => {
-      addProp({
-        id: `brickwall_${i}`,
-        name: '小区砖砌矮墙',
-        x,
-        z,
-        radius: 3.6,
-        hp: 170,
-        ramMass: 20,
-        color: 0xa65d47,
-        sound: 'building_hit_collapse',
-        debrisCount: 12,
-        angle: ang,
-        buildMesh: buildBrickWallMesh,
-      });
-    });
   }
 
   /**
-   * Resolve circle vs all building OBBs + playable map bounds + Huangxiao River barrier.
+   * Resolve circle vs all building OBBs + playable map bounds + river barrier.
    * Returns { x, z, hitWall }.
    */
   resolveVehiclePosition(x, z, radius) {
@@ -1741,7 +1627,7 @@ export class GameWorld {
     let nz = Math.max(this.bounds.minZ + 10, Math.min(this.bounds.maxZ - 10, z));
     let hitWall = nx !== x || nz !== z;
 
-    // River barrier: Kyiv Irpin River (vertical band with 2 passable bridges!) vs Tong'an Jiayuan Huangxiao River
+    // River banks and bridge crossings use the same bounds as the route planner.
     const rb = this.data.riverBarrier;
     if (rb && rb.type === 'verticalBand') {
       const onBridge = (rb.bridges || []).some((br) => nz >= br.zMin && nz <= br.zMax);

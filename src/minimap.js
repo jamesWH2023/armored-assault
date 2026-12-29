@@ -1,6 +1,6 @@
 /**
- * Interactive Defilade-style Tactical Minimap for Tong'an Jiayuan.
- * - Pre-renders roads, river, and 60 buildings to an offscreen buffer
+ * Interactive Defilade-style Tactical Minimap.
+ * - Pre-renders roads, river, and building footprints to an offscreen buffer
  * - Renders friendly platoon (selected green / ally cyan), enemies (red), waypoints, and camera viewport box
  * - Clicking or dragging on the minimap pans the RTS camera directly to that world location
  */

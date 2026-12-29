@@ -1,13 +1,7 @@
-// The original Tong'an map predates the enemySpawns field in the map files.
-export const TONGAN_SPAWNS = [
-  [-18, 248], [-76, 286], [-136, 322], [226, 114], [304, 78],
-  [346, -18], [54, 102], [-42, 154], [-114, 158],
-];
-
 // Each entry pairs a vehicle with one distinct slot on that map. No reserve list.
 export const missions = [
   {
-    map: 'tongan', title: '同安家园', enemies: [
+    map: 'donetsk', title: '顿涅茨克 · 剧院广场', enemies: [
       ['afv6x6', 0], ['ifv', 1], ['afv8x8', 3], ['mbt', 4], ['afv6x6', 6],
     ],
   },

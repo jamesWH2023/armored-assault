@@ -1,13 +1,11 @@
 r"""
-Export iPhone-optimized GLB assets and world_data.json from the existing
-Tong'an Jiayuan map and 4 armored vehicle Blender files (read-only).
+Export vehicle GLBs from the original Blender vehicle sources (read-only).
 
 Run with:
   & 'E:\Blender Foundation\Blender 5.3\blender.exe' -b --factory-startup --python-exit-code 1 -P scripts/export_assets.py
 """
 import bpy
 import bmesh
-import json
 import math
 import os
 import random
@@ -262,173 +260,6 @@ def export_selected_glb(filepath):
         export_draco_normal_quantization=10,
         export_draco_color_quantization=8,
     )
-
-
-def export_map():
-    print("\n=== EXPORTING TONGAN JIAYUAN MAP ===")
-    map_blend = os.path.join(HOME, "tongan-jiayuan-3d-map", "tongan_jiayuan_map.blend")
-    bpy.ops.wm.open_mainfile(filepath=map_blend)
-
-    # 1. Extract Planting positions (trees + hedges) before deleting high-poly meshes
-    trees_avenue = []
-    trees_garden = []
-    hedges = []
-    pcol = bpy.data.collections.get('Planting')
-    if pcol:
-        for o in pcol.objects:
-            if o.type != 'MESH' or not o.data:
-                continue
-            pos = o.matrix_world.translation
-            # Focus within combat + visible surrounding area (-420..460, -450..420)
-            if abs(pos.x) > 480 or abs(pos.y) > 480:
-                continue
-            sc = round(float(o.scale.x), 2)
-            rot = round(float(o.rotation_euler.z), 2)
-            tpos = b2t_vec(pos)
-            dn = o.data.name
-            if dn.startswith('Avenue'):
-                trees_avenue.append([tpos[0], tpos[2], sc, rot])
-            elif dn.startswith('Garden'):
-                trees_garden.append([tpos[0], tpos[2], sc, rot])
-            elif dn.startswith('Hedge'):
-                hedges.append([tpos[0], tpos[2], sc, rot])
-
-    # Downsample hedges slightly for ultra-fast mobile rendering while keeping all avenues/gardens rich
-    random.seed(42)
-    if len(hedges) > 700:
-        hedges = random.sample(hedges, 700)
-
-    # 2. Extract exact building AABBs/OBBs from Mass 01..60 and Retail for collisions & minimap
-    # Also read building footprints directly from generate_map.py math so OBBs are exact tight rectangles!
-    buildings_meta = []
-    root_objs = list(bpy.context.scene.collection.objects)
-    mass_objs = [o for o in root_objs if o.type == 'MESH' and (o.name.startswith('Mass ') or o.name.startswith('Retail'))]
-    landscape_obj = next((o for o in root_objs if o.type == 'MESH' and o.name.startswith('Landscape')), None)
-
-    for o in mass_objs:
-        # Compute world bbox
-        pts = [o.matrix_world @ Vector(v) for v in o.bound_box]
-        mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
-        mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
-        buildings_meta.append({
-            "name": o.name,
-            "min": b2t_vec(Vector((mn.x, mx.y, mn.z))),  # note -Y flip swaps min/max Z!
-            "max": b2t_vec(Vector((mx.x, mn.y, mx.z))),
-        })
-
-    # Reconstruct exact tight oriented boxes from generate_map.py building rows for crisp collision
-    U = 0.514
-    def px_to_three(px, py):
-        bx = (px - 780.0) * U
-        by = (565.0 - py) * U
-        return (bx, -by)  # Three.js (x, z)
-
-    gen_map_path = os.path.join(HOME, "tongan-jiayuan-3d-map", "generate_map.py")
-    obbs = []
-    roads_three = {"main": [], "east": [], "lanes": [], "river": [], "roundabouts": []}
-    with open(gen_map_path, 'r', encoding='utf-8') as f:
-        src = f.read()
-
-    # Safely parse rows, main, east, lanes, river from generate_map.py AST
-    import ast
-    tree = ast.parse(src)
-    vars_found = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            n = node.targets[0].id
-            if n in ('rows', 'main', 'east', 'lanes', 'river'):
-                vars_found[n] = ast.literal_eval(node.value)
-
-    def pairs(p):
-        return list(zip(p[::2], p[1::2]))
-
-    def segments_px(P):
-        for (x, y), (u, v) in zip(P, P[1:]):
-            yield (x + u) / 2.0, (y + v) / 2.0, math.hypot(u - x, v - y), math.atan2(v - y, u - x)
-
-    # Convert building rows to exact Three.js OBBs: {cx, cz, hw, hd, angle, height, floors, kind}
-    for idx, row in enumerate(vars_found.get('rows', []), 1):
-        floors = row[0]
-        pts = pairs(row[1:])
-        d_px = 32.0 if floors >= 16 else 24.0
-        h = round(floors * 2.95 + 1.0, 1)
-        for cx_px, cy_px, l_px, a_px in segments_px(pts):
-            # In generate_map.py: xyz(x,y) = ((x-780)*U, (565-y)*U)
-            # In Three.js: tx = bx = (x-780)*U, tz = -by = (y-565)*U !
-            # Notice (tx, tz) is a pure uniform scale + translation of pixel (x, y) with NO sign flip!
-            # Wait: let's double check!
-            # bx = (x - 780) * U
-            # by = (565 - y) * U
-            # tz = -by = (y - 565) * U !!
-            # OH! (tx, tz) = ((px - 780)*U, (py - 565)*U)!
-            # So angle in (tx, tz) is atan2(tz2 - tz1, tx2 - tx1) = atan2(v - y, u - x) = a_px!
-            tx, tz = px_to_three(cx_px, cy_px)
-            obbs.append({
-                "id": f"mass_{idx}",
-                "cx": round(tx, 2),
-                "cz": round(tz, 2),
-                "hw": round(l_px * U * 0.5 + 0.8, 2),
-                "hd": round(d_px * U * 0.5 + 1.2, 2),
-                "angle": round(a_px, 4),
-                "h": h,
-                "floors": floors,
-                "kind": "residential",
-            })
-
-    # Retail strip segments (western intact part; eastern bay is destructible!)
-    for (cx_px, cy_px, l_px, a_px) in segments_px([(621, 1004), (784, 907), (950, 809)]):
-        tx, tz = px_to_three(cx_px, cy_px)
-        obbs.append({
-            "id": "retail",
-            "cx": round(tx, 2),
-            "cz": round(tz, 2),
-            "hw": round(l_px * U * 0.5 + 0.6, 2),
-            "hd": round(23.0 * U * 0.5 + 0.8, 2),
-            "angle": round(a_px, 4),
-            "h": 7.8,
-            "floors": 2,
-            "kind": "retail",
-        })
-
-    # Convert roads & river to Three.js (x, z) polylines
-    for key in ('main', 'east', 'river'):
-        roads_three[key] = [[round(px_to_three(x, y)[0], 1), round(px_to_three(x, y)[1], 1)] for x, y in pairs(vars_found.get(key, []))]
-    for lane in vars_found.get('lanes', []):
-        roads_three['lanes'].append([[round(px_to_three(x, y)[0], 1), round(px_to_three(x, y)[1], 1)] for x, y in pairs(lane)])
-    for x, y, r in [(545, 875, 28), (579, 746, 33), (557, 1028, 21)]:
-        tx, tz = px_to_three(x, y)
-        roads_three['roundabouts'].append([round(tx, 1), round(tz, 1), round(r * U, 1)])
-
-    # 3. Build super-clean, low-draw-call map GLB (Landscape + Merged Buildings)
-    # Keep only Landscape + Mass 01..60 + Retail (drop high-poly Planting, Combat_VFX, Vehicles, RigidBodyWorld)
-    to_join_buildings = mass_objs
-    bldg_mesh = join_meshes(to_join_buildings, "TongAn_Buildings", decimate_ratio=1.0)
-    land_mesh = join_meshes([landscape_obj], "TongAn_Landscape", decimate_ratio=1.0)
-
-    # Simplify window detail slightly ONLY if building polycount is huge; let's inspect
-    print(f"  Landscape polys: {len(land_mesh.data.polygons)}, Buildings polys: {len(bldg_mesh.data.polygons)}")
-
-    bpy.ops.object.select_all(action='DESELECT')
-    land_mesh.select_set(True)
-    bldg_mesh.select_set(True)
-    bpy.context.view_layer.objects.active = land_mesh
-    map_glb = os.path.join(OUT_DIR, "map.glb")
-    export_selected_glb(map_glb)
-    print(f"  Saved {map_glb} ({os.path.getsize(map_glb)/1024:.1f} KB)")
-
-    world_data = {
-        "bounds": {"minX": -360, "maxX": 430, "minZ": -380, "maxZ": 440},
-        "combatZone": {"centerX": 95, "centerZ": 170, "radius": 290},
-        "obbs": obbs,
-        "roads": roads_three,
-        "treesAvenue": trees_avenue,
-        "treesGarden": trees_garden,
-        "hedges": hedges,
-    }
-    world_json = os.path.join(OUT_DIR, "world_data.json")
-    with open(world_json, 'w', encoding='utf-8') as f:
-        json.dump(world_data, f, separators=(',', ':'))
-    print(f"  Saved {world_json} ({os.path.getsize(world_json)/1024:.1f} KB) | OBBs={len(obbs)} AveTrees={len(trees_avenue)} GarTrees={len(trees_garden)} Hedges={len(hedges)}")
 
 
 def normalize_and_export_vehicle(
@@ -774,7 +605,6 @@ if __name__ == '__main__':
     if '--only-spm' in sys.argv:
         export_spm()
     else:
-        export_map()
         export_mbt_and_6x6_from_map()
         export_8x8_and_ifv()
         export_spm()

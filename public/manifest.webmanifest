@@ -1,7 +1,7 @@
 {
-  "name": "同安家园 · 装甲突击",
+  "name": "顿涅茨克 · 装甲突击",
   "short_name": "装甲突击",
-  "description": "同安家园 3D 装甲载具对战游戏（iPhone 触控优化）",
+  "description": "顿涅茨克 3D 装甲载具对战游戏（iPhone 触控优化）",
   "start_url": "./",
   "display": "standalone",
   "orientation": "landscape",

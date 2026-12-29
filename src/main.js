@@ -1,6 +1,8 @@
 import { initLanguage, isEnglish, t as tr } from './i18n.js';
 import './styles.css';
-import { missions, campaignOutcome, TONGAN_SPAWNS } from './campaign.js';
+import { dressStreets } from './masonry.js';
+import { cityBuildings } from './architecture.js';
+import { missions, campaignOutcome } from './campaign.js';
 import { repairDemoSpot, attachCrane, canReach, servicePlatoon, updateCrane, releaseCrane } from './repair.js';
 import { swarmRoster, launchFirefly, animateFirefly } from './swarm.js';
 import * as THREE from 'three';
@@ -38,7 +40,7 @@ class DefiladeArmorGame {
 
     this.state = 'loading'; // loading | garage | playing | modal
     this.mode = urlParams.get('mode') === 'campaign' ? 'campaign' : 'wave';
-    this.selectedMapId = 'tongan';
+    this.selectedMapId = 'donetsk';
     const demoVehicle = urlParams.get('vehicle');
     const demo = vehicleOrder.includes(demoVehicle);
     this.previewVehicleId = demo ? demoVehicle : 'mbt';
@@ -87,12 +89,12 @@ class DefiladeArmorGame {
     this.cameraShake = 0;
 
     // Defilade Oblique Top-Down RTS Camera state
-    this.camTargetX = 92;
-    this.camTargetZ = 184;
-    this.camYaw = 0.56;       // Oblique angle looking over 后湖大道 & 同安家园
+    this.camTargetX = -30;
+    this.camTargetZ = 62;
+    this.camYaw = 0.56;       // Oblique angle looking over 剧院广场 & 顿涅茨克
     this.camZoom = 86;        // Distance from ground target (24..235m)
     this.camPitchOffset = 0;  // Fine tilt adjustment via MMB drag
-    this.garageOrbit = 0.55;
+    this.garageOrbit = 1.08;
 
     // Right-drag facing preview state
     this.facingDragOrigin = null;
@@ -701,7 +703,7 @@ class DefiladeArmorGame {
         gltfLoader.load(url, resolve, undefined, reject);
       });
 
-    const totalTasks = 6 + VEHICLES.length;
+    const totalTasks = 8 + VEHICLES.length;
     let done = 0;
     const bump = (label) => {
       done++;
@@ -711,6 +713,18 @@ class DefiladeArmorGame {
     };
 
     const prepMapScene = (sceneObj) => {
+      // The previous city exports combined blank building shells with the landscape.
+      // Retain plaza monuments while replacing the shells with destructible facades.
+      for (const group of [...sceneObj.children]) {
+        if (!group.name.includes('Buildings')) continue;
+        for (const child of [...group.children]) {
+          if (child.material.name === 'MonumentStone') {
+            child.name = 'PlazaMonument';
+            sceneObj.attach(child);
+          } else child.geometry.dispose();
+        }
+        group.removeFromParent();
+      }
       sceneObj.traverse((obj) => {
         if (obj.isMesh) {
           obj.receiveShadow = true;
@@ -724,17 +738,17 @@ class DefiladeArmorGame {
     };
 
     try {
-      // Load Tong'an Jiayuan, Kyiv Suburb, and Kharkiv Warzone maps
-      const [wuhanData, kyivData, kharkivData, wuhanGltf, kyivGltf, kharkivGltf] = await Promise.all([
-        fetch('./assets/world_data.json').then((r) => r.json()).then((d) => { bump('加载同安家园数据'); return d; }),
+      // Load Donetsk, Kyiv Suburb, and Kharkiv Warzone maps
+      const [donetskData, kyivData, kharkivData, donetskGltf, kyivGltf, kharkivGltf] = await Promise.all([
+        fetch('./assets/world_donetsk.json').then((r) => r.json()).then((d) => { bump('加载顿涅茨克数据'); return d; }),
         fetch('./assets/world_kyiv.json').then((r) => r.json()).then((d) => { bump('加载基辅郊区数据'); return d; }),
         fetch('./assets/world_kharkiv.json').then((r) => r.json()).then((d) => { bump('加载哈尔科夫数据'); return d; }),
-        loadGlb('./assets/map.glb').then((g) => { bump('加载同安家园 3D 地图'); return g; }),
+        loadGlb('./assets/map_donetsk.glb').then((g) => { bump('加载顿涅茨克 3D 地图'); return g; }),
         loadGlb('./assets/map_kyiv.glb').then((g) => { bump('加载基辅郊区 3D 地图'); return g; }),
         loadGlb('./assets/map_kharkiv.glb').then((g) => { bump('加载哈尔科夫 3D 地图'); return g; }),
       ]);
 
-      this.mapCache.set('tongan', { worldData: wuhanData, glbScene: prepMapScene(wuhanGltf.scene) });
+      this.mapCache.set('donetsk', { worldData: donetskData, glbScene: prepMapScene(donetskGltf.scene) });
       this.mapCache.set('kyiv', { worldData: kyivData, glbScene: prepMapScene(kyivGltf.scene) });
       this.mapCache.set('kharkiv', { worldData: kharkivData, glbScene: prepMapScene(kharkivGltf.scene) });
       this._activateMap(this.selectedMapId);
@@ -799,7 +813,11 @@ class DefiladeArmorGame {
 
     this.activeMapScene = entry.glbScene;
     this.scene.add(this.activeMapScene);
-    entry.height ??= shapeMap(entry.glbScene, entry.worldData);
+    if (!entry.height) {
+      entry.height = shapeMap(entry.glbScene, entry.worldData);
+      dressStreets(entry.glbScene);
+      entry.glbScene.add(cityBuildings(entry.worldData, entry.height));
+    }
     this.height = this.vfx.height = this.airstrike.height = entry.height;
     this.world = new GameWorld(this.scene, entry.worldData, this.isDesktop, this.height, this.activeMapScene);
     this.minimap.bakeStatic(entry.worldData, this.world.obbs);
@@ -836,7 +854,7 @@ class DefiladeArmorGame {
         ? tr('哈尔科夫 · 自由广场')
         : mapId === 'kyiv'
           ? tr('基辅郊区 · 伊尔平河谷')
-          : tr('同安家园 · 战术沙盘');
+          : tr('顿涅茨克 · 剧院广场');
     }
     const kicker = document.querySelector('.garage-kicker');
     if (kicker) {
@@ -844,7 +862,7 @@ class DefiladeArmorGame {
         ? 'UKRAINE · KHARKIV (FREEDOM SQUARE & SALTIVKA) · DEFILADE RTS'
         : mapId === 'kyiv'
           ? 'UKRAINE · KYIV SUBURB (IRPIN VALLEY) · DEFILADE RTS'
-          : "WUHAN · TONG'AN JIAYUAN · DEFILADE TACTICAL RTS";
+          : "DONETSK · THEATRE SQUARE · DEFILADE TACTICAL RTS";
     }
     const titleEl = document.querySelector('.garage-title');
     if (titleEl) {
@@ -852,7 +870,7 @@ class DefiladeArmorGame {
         ? tr('哈尔科夫 · 装甲突击')
         : mapId === 'kyiv'
           ? tr('基辅郊区 · 装甲突击')
-          : tr('同安家园 · 装甲突击');
+          : tr('顿涅茨克 · 装甲突击');
     }
   }
 
@@ -925,10 +943,7 @@ class DefiladeArmorGame {
   }
 
   _formation() {
-    const spots = this.world.data.startFormation?.map(([, x, z, yaw]) => [x, z, yaw]) || [
-      [110, 170, 2.08], [120, 179, 2.08], [118, 160, 2.08],
-      [130, 171, 2.08], [133, 156, 2.08],
-    ];
+    const spots = this.world.data.startFormation.map(([, x, z, yaw]) => [x, z, yaw]);
     const ids = vehicleOrder.flatMap(id => Array(this.roster[id]).fill(id));
     if (this.repairDemo && this.mode === 'free' && ids.join() === 'mbt,repair') {
       spots[1] = repairDemoSpot(this.selectedMapId, spots[0]);
@@ -1104,7 +1119,7 @@ class DefiladeArmorGame {
     }
 
     // Position Defilade oblique RTS camera overlooking the platoon & battlefield
-    const camInit = this.world?.data?.cameraStart || { x: 102, z: 178, yaw: 0.56, zoom: 82 };
+    const camInit = this.world.data.cameraStart;
     this.camTargetX = camInit.x;
     this.camTargetZ = camInit.z;
     this.camYaw = camInit.yaw;
@@ -1154,7 +1169,7 @@ class DefiladeArmorGame {
       this._spawnWave(1);
     } else if (this.mode === 'campaign') {
       const mission = missions[this.missionIndex];
-      const slots = this.world.data.enemySpawns || TONGAN_SPAWNS;
+      const slots = this.world.data.enemySpawns;
       const lead = this.allies[0];
       for (const [id, slot] of mission.enemies) {
         const [x, z] = slots[slot];
@@ -1168,14 +1183,10 @@ class DefiladeArmorGame {
         ? '哈尔科夫 · 自由广场'
         : this.selectedMapId === 'kyiv'
           ? '基辅郊区 · 伊尔平河谷'
-          : '同安家园';
+          : '顿涅茨克';
       if (demoRepair) this._toast('维修演练 · 随队抢修受损坦克', 'heal');
       else this._toast(isEnglish ? `${tr(mapTitle)} · Free practice · Select a vehicle to begin.` : `${mapTitle} 自由演练 · 选择载具后下达行军或集火指令`);
-      const freeSpawns = this.world?.data?.freeSpawns || [
-        ['afv6x6', 18, 224, -1.05],
-        ['afv8x8', -48, 264, -1.05],
-        ['ifv', 48, 128, -2.5],
-      ];
+      const freeSpawns = this.world.data.freeSpawns;
       for (const [vid, x, z, yaw] of freeSpawns) {
         this._spawnEnemy(vid, x, z, yaw, true);
       }
@@ -1713,7 +1724,7 @@ class DefiladeArmorGame {
     // Respawn on map entry road
     this._removeVehicle(deadSlot);
     this._removeUnitPlate(deadSlot.id);
-    const [rx, rz, ryaw] = this.world?.data?.reinforceSpawn || [134, 166, 2.08];
+    const [rx, rz, ryaw] = this.world.data.reinforceSpawn;
     const fresh = this._spawnAllyUnit(deadSlot.cfg.id, deadSlot.slot, rx, rz, ryaw);
     this.allies[deadSlot.slot] = fresh;
     this._buildPlatoonCards();
@@ -1775,7 +1786,7 @@ class DefiladeArmorGame {
           ? ['mbt', 'ifv', 'afv6x6', 'afv8x8', 'spm']
           : ['mbt', 'mbt', 'ifv', 'spm', 'afv6x6', 'afv8x8', ...(waveNum >= 4 ? ['spm'] : [])];
 
-    const candidates = this.world.data.enemySpawns || TONGAN_SPAWNS;
+    const candidates = this.world.data.enemySpawns;
 
     const alliesCenter = {
       x: this.allies.reduce((s, u) => s + u.x, 0) / Math.max(1, this.allies.length),
@@ -1799,7 +1810,7 @@ class DefiladeArmorGame {
       ? '自由广场东侧防线'
       : this.selectedMapId === 'kyiv'
         ? '伊尔平河谷西岸'
-        : '后湖大道';
+        : '剧院广场';
     this._toast(isEnglish ? `Wave ${waveNum} · ${roster.length} enemy vehicles approaching ${tr(mapLabel)}` : `第 ${waveNum} 波敌军装甲群已向${mapLabel}推进！（共 ${roster.length} 辆）`);
   }
 
@@ -1933,7 +1944,7 @@ class DefiladeArmorGame {
     const isMortarArc = Boolean(cfg.indirectRange);
 
     if (isMortarArc) {
-      // True high-angle parabolic indirect mortar trajectory (clears Tong'an Jiayuan buildings!)
+      // True high-angle parabolic indirect mortar trajectory (clears Donetsk buildings!)
       const dx = aim.x - muzzleWorld.x;
       const dz = aim.z - muzzleWorld.z;
       const horizDist = Math.max(12, Math.hypot(dx, dz));
@@ -2862,15 +2873,15 @@ class DefiladeArmorGame {
   _updateCamera(dt) {
     if (this.state === 'garage') {
       this.garageOrbit += dt * 0.16;
-      const cInit = this.world?.data?.cameraStart || { x: 118, z: 171 };
+
       const isKharkiv = this.selectedMapId === 'kharkiv';
       const isKyiv = this.selectedMapId === 'kyiv';
-      const cx = isKharkiv ? -108 : isKyiv ? 168 : cInit.x;
-      const cz = isKharkiv ? 0 : isKyiv ? 24 : cInit.z;
-      const r = isKharkiv ? 118 : isKyiv ? 62 : 48;
+      const cx = isKharkiv ? -108 : isKyiv ? 168 : -30;
+      const cz = isKharkiv ? 0 : isKyiv ? 24 : -21;
+      const r = isKharkiv ? 118 : isKyiv ? 62 : 83;
       this.camera.fov = 44;
       this.camera.updateProjectionMatrix();
-      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, this.height(cx,cz) + (isKharkiv ? 68 : isKyiv ? 42 : 34), cz + Math.sin(this.garageOrbit) * r);
+      this.camera.position.set(cx + Math.cos(this.garageOrbit) * r, this.height(cx,cz) + (isKharkiv ? 68 : isKyiv ? 42 : 46), cz + Math.sin(this.garageOrbit) * r);
       this.camera.lookAt(cx + (isKharkiv ? -22 : isKyiv ? -24 : 0), this.height(cx,cz)+1.5, cz);
       this.sun.target.position.set(cx, 0, cz);
       this.sun.position.set(cx + 95, 165, cz + 80);

@@ -11,12 +11,12 @@ function vehicle(id = 'repair', damage = 0) {
     maxHp: cfg.maxHp, dead: false };
 }
 
-for (const mapId of ['tongan', 'kyiv', 'kharkiv']) {
+for (const mapId of ['donetsk', 'kyiv', 'kharkiv']) {
   test('repair practice starts in service range on ' + mapId, () => {
-    const file = mapId === 'tongan' ? 'world_data' : 'world_' + mapId;
+    const file = 'world_' + mapId;
     const map = JSON.parse(readFileSync(new URL('../public/assets/' + file + '.json', import.meta.url)));
     const tank = vehicle('mbt', 200), crew = vehicle();
-    const [, x, z] = map.startFormation?.[0] ?? ['mbt', 110, 170];
+    const [, x, z] = map.startFormation[0];
     tank.x = x;
     tank.z = z;
     [crew.x, crew.z] = repairDemoSpot(mapId, [x, z]);
