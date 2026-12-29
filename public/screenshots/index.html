@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0d131a">
+  <meta property="og:title" content="装甲突击 · 游戏截图">
+  <meta property="og:image" content="https://jameswh2023.github.io/armored-assault/screenshots/theatre.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../icon.svg">
+  <title>装甲突击 · 游戏截图</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0d131a; color: #edf2f7; font: 15px system-ui, sans-serif; }
+    main { width: min(1200px, 94%, max(680px, (100svh - 236px) * 16 / 9)); margin: auto; padding: 18px 0; }
+    header, h1, footer, .controls, a, button { display: flex; align-items: center; gap: 10px; }
+    header, footer { justify-content: space-between; }
+    header { margin-bottom: 16px; }
+    h1 { margin: 0; font-size: clamp(16px, 2vw, 21px); }
+    h1 span { font-weight: 500; color: #bac7d5; border-left: 1px solid #445365; padding-left: 10px; }
+    a, button { justify-content: center; font: inherit; color: inherit; text-decoration: none; cursor: pointer; }
+    button, footer a { min-width: 42px; height: 42px; background: #192430; border: 1px solid #354453; border-radius: 7px; }
+    :focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+    header a { padding: 10px 17px; background: #fbb32a; color: #101720; font-weight: 750; border-radius: 7px; }
+    header a:hover { background: #ffd16b; }
+    img { display: block; }
+    #photo { width: 100%; height: auto; border-radius: 8px; background: #192430; touch-action: pan-y pinch-zoom; }
+    footer { margin: 14px 0; }
+    #count { font: bold 14px monospace; color: #fbb32a; white-space: nowrap; }
+    #caption { margin-right: auto; font-size: clamp(15px, 2vw, 19px); font-weight: 650; }
+    svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2; }
+    nav { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; }
+    nav button { flex: 1 0 80px; height: auto; padding: 2px; border: 2px solid transparent; background: none; opacity: .62; }
+    nav img { width: 100%; border-radius: 4px; }
+    nav button[aria-pressed=true], button:hover, footer a:hover { border-color: #fbb32a; opacity: 1; }
+    @media (max-width: 650px) {
+      h1 { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; }
+      h1 img { grid-row: span 2; }
+      h1 span { border: none; padding: 0; font-size: 13px; }
+      .controls { gap: 5px; grid-area: 1 / 2 / 3 / 3; }
+      footer { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+      nav { flex-wrap: wrap; gap: 6px; }
+      nav button { flex: 0 0 calc((100% - 18px) / 4); }
+    }
+    @media (max-width: 540px) and (max-aspect-ratio: 1/2) {
+      nav button { flex-basis: calc((100% - 6px) / 2); }
+    }
+    @media (max-height: 540px) and (orientation: landscape) {
+      main { width: min(94%, max(360px, (100svh - 122px) * 16 / 9)); padding: 6px 0; }
+      header { margin-bottom: 6px; }
+      footer { margin: 6px 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><img src="../icon.svg" width="40" height="40" alt=""><b>装甲突击</b><span>游戏截图</span></h1>
+    <a href="../">进入游戏</a>
+  </header>
+  <img id="photo" src="./theatre.jpg" width="1600" height="900" alt="顿涅茨克 · 剧院广场">
+  <footer>
+    <span id="count"></span>
+    <span id="caption" aria-live="polite"></span>
+    <div class="controls">
+      <a id="original" href="./theatre.jpg" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6L10 14m0-9H4v15h15v-6"/></svg>
+      </a>
+      <button id="prev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+      <button id="next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
+  </footer>
+  <nav></nav>
+</main>
+<script type="module">
+  const shots = [
+    ['theatre', '顿涅茨克 · 剧院广场', 'Donetsk · Theatre Square'],
+    ['square', '顿涅茨克 · 滨河街区', 'Donetsk · Riverside district'],
+    ['campaign', '第一关 · 装甲编队', 'Mission 1 · Starting formation'],
+    ['rockets', '海马斯 · 火箭齐射', 'HIMARS · Rocket salvo'],
+    ['swarm', '蜂群投放车 · 放飞无人机', 'Swarm II · Drone launch'],
+    ['drones', '无人机飞越广场', 'Drones over the square'],
+    ['repair', '装甲抢修车 · 战地维修', 'ARV · Field repairs'],
+    ['bridge', '基辅 · 跨河大桥', 'Kyiv · River crossing'],
+    ['kharkiv', '哈尔科夫 · 自由广场', 'Kharkiv · Freedom Square'],
+    ['briefing', '简报大厅 · 编队配置', 'Briefing room · Platoon setup'],
+  ]
+  const $ = selector => document.querySelector(selector)
+  let en = false
+  try { en = localStorage.getItem('tongan-armored-language') === 'en' } catch {}
+  if (en) {
+    document.documentElement.lang = 'en'
+    document.title = 'Armored Assault · Screenshots'
+    $('h1 b').textContent = 'Armored Assault'
+    $('h1 span').textContent = 'Screenshots'
+    $('header a').textContent = 'Play game'
+  }
+  function label(el, text) {
+    el.title = text
+    el.setAttribute('aria-label', text)
+  }
+  label($('#original'), en ? 'Open full size' : '查看原图')
+  label($('#prev'), en ? 'Previous' : '上一张')
+  label($('#next'), en ? 'Next' : '下一张')
+  const photo = $('#photo')
+  const strip = $('nav')
+  const buttons = shots.map(([file, zh, english], i) => {
+    const button = document.createElement('button')
+    const thumb = new Image()
+    thumb.src = './' + file + '.jpg'
+    thumb.alt = en ? english : zh
+    button.append(thumb)
+    button.onclick = () => show(i)
+    strip.append(button)
+    return button
+  })
+  let current = 0
+  function show(i) {
+    current = (i + shots.length) % shots.length
+    const active = buttons[current]
+    const thumb = active.firstChild
+    photo.src = $('#original').href = thumb.src
+    photo.alt = $('#caption').textContent = thumb.alt
+    $('#count').textContent = String(current + 1).padStart(2, '0') + ' / ' + shots.length
+    buttons.forEach(button => button.setAttribute('aria-pressed', button === active))
+    strip.scrollLeft = active.offsetLeft - strip.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2
+  }
+  $('#prev').onclick = () => show(current - 1)
+  $('#next').onclick = () => show(current + 1)
+  document.addEventListener('keydown', e => {
+    if (e.altKey || e.metaKey || e.ctrlKey) return
+    if (e.key === 'ArrowLeft') show(current - 1)
+    if (e.key === 'ArrowRight') show(current + 1)
+  })
+  let start
+  photo.onpointerdown = e => {
+    if (e.pointerType === 'touch' && e.isPrimary) start = e.clientX
+  }
+  photo.onpointercancel = () => { start = undefined }
+  photo.onpointerup = e => {
+    if (start !== undefined && Math.abs(e.clientX - start) > 45) show(current + Math.sign(start - e.clientX))
+    start = undefined
+  }
+  show(0)
+</script>
+</body>
+</html>

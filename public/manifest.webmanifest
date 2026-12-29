@@ -7,6 +7,11 @@
   "orientation": "landscape",
   "background_color": "#0d131a",
   "theme_color": "#0d131a",
+  "screenshots": [
+    { "src": "./screenshots/campaign.jpg", "sizes": "1600x900", "type": "image/jpeg", "form_factor": "wide", "label": "顿涅茨克战役" },
+    { "src": "./screenshots/swarm.jpg", "sizes": "1600x900", "type": "image/jpeg", "form_factor": "wide", "label": "无人机蜂群投放" },
+    { "src": "./screenshots/repair.jpg", "sizes": "1600x900", "type": "image/jpeg", "form_factor": "wide", "label": "装甲抢修车作业" }
+  ],
   "icons": [
     {
       "src": "./icon.svg",

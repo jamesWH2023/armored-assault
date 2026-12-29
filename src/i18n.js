@@ -1,4 +1,5 @@
 const english = {
+  "游戏截图": "Screenshots",
   "停车后自动维修附近友车。指令模式下点按友车可跟随，点“前往抢修”可自动寻找受损车辆。": "Park near a damaged ally to repair it. In Orders mode tap an ally to escort it, or tap Assist to find a damaged vehicle.",
   "装甲抢修车 ARV": "Recovery Vehicle",
   "履带保障 · 自动维修": "Tracked · Auto repair",

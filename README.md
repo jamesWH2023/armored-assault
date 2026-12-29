@@ -1,6 +1,6 @@
 # Armored Assault
 
-[Play in your browser](https://jameswh2023.github.io/armored-assault/) · [Controls](#controls) · [Run locally](#run-locally)
+[Play in your browser](https://jameswh2023.github.io/armored-assault/) · [Screenshots](https://jameswh2023.github.io/armored-assault/screenshots/) · [Controls](#controls) · [Run locally](#run-locally)
 
 Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. Command up to five armored vehicles from above, then press **F5** to take the wheel of any selected vehicle. Switch back to the overhead view to coordinate the rest of the platoon.
 
@@ -10,7 +10,7 @@ Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. 
 
 [Start the campaign in Donetsk](https://jameswh2023.github.io/armored-assault/?mode=campaign). Theatre Square links a boulevard, a riverside district and factory streets across two bridges. Its fictional layout is designed for play. The theatre colonnade and the hotel dome draw on [Donetsk opera house photographs](https://commons.wikimedia.org/wiki/Category:Opera_Theatre_in_Donetsk) and [Donbass Palace reference photos](https://framex.ua/wp-content/uploads/2024/10/framex-object-catalog.pdf#page=61).
 
-![Theatre Square and the riverside district in the game](screenshots/donetsk.jpg)
+![Theatre Square and the riverside district in the game](public/screenshots/square.jpg)
 
 | Opera house | Domed hotel |
 | --- | --- |
@@ -18,7 +18,7 @@ Armored Assault is a 3D real-time tactics game for desktop and mobile browsers. 
 | **Kyiv** · Irpin Valley | **Kharkiv** · Freedom Square |
 | ![Residential blocks](screenshots/kyiv.jpg) | ![Civic buildings](screenshots/kharkiv.jpg) |
 | **Briefing room** | **Campaign start** |
-| ![Platoon builder and mission selector](screenshots/briefing-room.png) | ![Starting formation](screenshots/donetsk-start.png) |
+| ![Platoon builder and mission selector](public/screenshots/briefing.jpg) | ![Starting formation](public/screenshots/campaign.jpg) |
 
 The three maps use 116 destructible buildings. The engine builds their walls, windows, roof structures and trim in three shared mesh batches from the map footprints. Each triangle tracks its building for localized breaches and collapse. The shared material atlas is generated locally in `src/masonry.js`. To regenerate the Donetsk landscape and map data, run `blender -b --factory-startup --python-exit-code 1 -P scripts/build_donetsk.py`.
 
@@ -28,9 +28,9 @@ Use **−** and **+** to choose between one and five vehicles in total. You can 
 
 The unit cards show your actual number keys after deployment. Restarting keeps your lineup. Reinforcements replace a lost vehicle of the same type.
 
-| M142 HIMARS · raised pod | Free practice · direct control |
+| M142 HIMARS · raised pod | Free practice · rocket salvo |
 | --- | --- |
-| ![M142 HIMARS model](screenshots/himars.png) | ![HIMARS in free practice](screenshots/himars-game.png) |
+| ![M142 HIMARS model](screenshots/himars.png) | ![HIMARS in free practice](public/screenshots/rockets.jpg) |
 
 ### Swarm II
 
@@ -40,7 +40,7 @@ The original truck and fixed-wing drone are stylized game models. The dark fusel
 
 | Carrier and drones | Swarm deployed in free practice |
 | --- | --- |
-| ![Swarm II carrier and drones](screenshots/swarm.png) | ![Eight drones pursuing three targets](screenshots/swarm-game.png) |
+| ![Swarm II carrier and drones](screenshots/swarm.png) | ![Drones over Theatre Square](public/screenshots/drones.jpg) |
 
 ![Firefly with orange wing tips, V-tail and rear propeller](screenshots/firefly.png)
 
@@ -56,7 +56,7 @@ The tracked chassis, front blade and swiveling crane draw on [Rheinmetall’s Be
 
 | ARV with raised crane | Repairing a tank in free practice |
 | --- | --- |
-| ![ARV model](screenshots/repair.png) | ![ARV servicing a tank](screenshots/repair-game.png) |
+| ![ARV model](screenshots/repair.png) | ![ARV servicing a tank](public/screenshots/repair.jpg) |
 
 ## Your first match
 

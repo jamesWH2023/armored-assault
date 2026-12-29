@@ -912,7 +912,7 @@ body.platform-mobile .mobile-only {
   .cmd-grid { grid-template-columns: repeat(6, 1fr); }
 }
 
-.language-switch {
+.gallery-link, .language-switch {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1036,4 +1036,19 @@ html:lang(en) .rts-hint-strip { white-space: normal; text-align: center; line-he
 #campaign-brief strong { display: block; color: #fcd34d; margin-bottom: 3px; }
 @media (max-height: 530px) {
   #campaign-brief { display: none; }
+}
+
+.gallery-link { color: #fff; text-decoration: none; min-width: auto; }
+.gallery-link::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' stroke='%23fbbf24' fill='none' stroke-width='1.6'%3E%3Crect x='2' y='3' width='16' height='14' rx='2'/%3E%3Cpath d='m3 15 5-5 3 3 3-4 4 5'/%3E%3Ccircle cx='7' cy='7' r='1'/%3E%3C/svg%3E");
+}
+.gallery-link:hover, .gallery-link:focus-visible { border-color: #fbbf24; }
+@media (max-width: 1100px) { .garage-hint { display: none; } }
+@media (max-width: 540px) {
+  .garage-header { gap: 6px; }
+  .garage-header .language-switch, .gallery-link { padding: 5px 7px; min-width: auto; }
+  .garage-header .language-switch::before, .gallery-link::before { display: none; }
 }
